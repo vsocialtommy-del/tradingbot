@@ -554,6 +554,14 @@ class SupabaseLogger:
         if rows:
             self._client.table(table).upsert(rows, on_conflict=on_conflict).execute()
 
+    def select_rows(self, table: str, columns: str = "*") -> list[dict[str, Any]]:
+        """Generic read of a small table (phone notification subscriptions)."""
+        res = self._client.table(table).select(columns).execute()
+        return list(res.data or [])
+
+    def delete_rows(self, table: str, column: str, value: Any) -> None:
+        self._client.table(table).delete().eq(column, value).execute()
+
     # ---- trade photo journal (migrations/018_trade_charts.sql) ----
     def trade_chart_keys(self, bot: str, account: int, version: int = 0) -> list[str]:
         """setup_keys that already have a picture for this bot + account

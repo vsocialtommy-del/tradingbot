@@ -66,11 +66,13 @@ Design decisions called out in the PR
 from __future__ import annotations
 
 import os
+import re
 import signal
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -112,6 +114,7 @@ from bot.dashboard.bridge import (
     positions_missing_open,
 )
 from bot.journal.journal import TradeJournal
+from bot.notify.push import TradeNotifier
 from bot.filters.forex_factory import ForexFactoryCalendar
 from bot.filters.news_filter import NewsFilter, NewsFilterConfig
 from bot.logging.supabase_logger import (
@@ -261,6 +264,10 @@ class BotLoopConfig:
     journal_label: str = ""
     """Bot name printed on the pictures (e.g. "CLAUDE FTMO")."""
     journal_seconds: float = 20.0
+    push_title: str | None = None
+    """Phone notifications (29 Nov 2026): when set, every fully closed
+    trade sends "TP / SL: £x" + today's total to the phones that turned
+    them on in the dashboard, with this title. None = off."""
 
     max_simultaneous_setups: int = 1
     """Nov 2026 (XAUTISM): one trade at a time (was 3)."""
@@ -479,6 +486,14 @@ class Bot:
             self.runner_trail.trail_for = self._trail_for_setup
         # Phone dashboard (Nov 2026): status / calendar / live settings.
         self.dashboard = DashboardBridge(supabase, self.config.bot_name)
+        self.notifier: TradeNotifier | None = None
+        if self.config.push_title and supabase is not None:
+            self.notifier = TradeNotifier(
+                supabase, title=self.config.push_title, started=datetime.now(timezone.utc),
+                key_path=Path(__file__).resolve().parents[1] / "keys"
+                / f"push_vapid_{self.config.bot_name}.pem",
+            )
+            self.notifier.publish_key()
         self.journal: TradeJournal | None = None
         if self.config.journal_since is not None and supabase is not None:
             self.journal = TradeJournal(
@@ -3107,8 +3122,29 @@ class Bot:
         self.dashboard.sync_trades(rows, account=login if isinstance(login, int) else None)
         if self.journal is not None:
             self.journal.note_rows(rows, login if isinstance(login, int) else None)
+        if self.notifier is not None:
+            self._notify_closed(rows)
         if self.dashboard.available:
             self._calendar_backfilled = True
+
+    def _notify_closed(self, rows: list[dict[str, Any]]) -> None:
+        """Phone notification for each trade that has fully closed: none
+        of its positions or pending orders left in MT5."""
+        try:
+            open_keys: set[str] = set()
+            for p in self.mt5.get_open_positions(symbol=self.config.symbol):
+                m = re.search(r"s=([0-9a-f]{8})", str(p.get("comment") or ""))
+                if m:
+                    open_keys.add(m.group(1))
+            for o in self.mt5.get_pending_orders(symbol=self.config.symbol):
+                m = re.search(r"s=([0-9a-f]{8})", str(o.get("comment") or ""))
+                if m:
+                    open_keys.add(m.group(1))
+            verdict = getattr(self.daily_risk, "last", None)
+            daily = verdict.daily if verdict is not None else None
+            self.notifier.note(rows, open_keys, None if daily is None else float(daily.realised))  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001
+            logger.exception("push: checking closed trades failed (trading not affected)")
 
     def _run_dashboard_pass(self, now: datetime, *, bid: float, ask: float) -> None:
         if not hasattr(self, "dashboard"):

@@ -224,3 +224,8 @@ h3 { font-size: 10px; letter-spacing: 2px; color: var(--gold); margin: 14px 0 7p
 .watch-onoff { font-size: 11px; letter-spacing: 1.5px; padding: 4px 9px; border-radius: 999px;
   border: 1px solid #555; color: #999; }
 .watch-onoff.on { border-color: var(--gold); color: var(--gold2); }
+
+/* Notification bell (29 Nov 2026) */
+.bell { width: 40px; height: 40px; border-radius: 50%; border: 1px solid #444; background: transparent;
+  font-size: 18px; margin-right: 8px; opacity: 0.7; }
+.bell.on { border-color: var(--gold); opacity: 1; }
