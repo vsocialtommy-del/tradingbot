@@ -266,6 +266,9 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           min_reward_frac=0.3,
                           journal_since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                           journal_label="CLAUDE FTMO",
+                          # 29 Nov 2026: phone notification on every closed trade,
+                          # trades checked every 20 s so it arrives quickly.
+                          push_title="Claude FTMO", dashboard_trades_seconds=20.0,
                           # 27 Nov 2026: flat before the weekend (FTMO Standard).
                           friday_no_new_after="20:00", friday_close_at="21:45")
         return cfg, m1_pipeline

@@ -262,12 +262,15 @@ export default function Dashboard() {
       {watch ? (
         <span className="watch-tag">WATCH ONLY</span>
       ) : (
+        <>
+        <NotifyBell say={say} />
         <button className="top-btn" disabled={!bots?.some((b) => b.configured)}
           onClick={() => setConfirm({
             text: "Pull the latest code from GitHub and restart BOTH bots on it? Open trades stay in MT5.",
             ok: "Update",
             run: sendCommand(bots?.find((b) => b.configured)?.bot ?? "M5", "update"),
           })}>UPDATE</button>
+        </>
       )}
     </header>
   );
@@ -333,6 +336,84 @@ export default function Dashboard() {
       )}
       {toast && <div className="toast">{toast}</div>}
     </main>
+  );
+}
+
+// ------------------------------------------------------------------ notifications
+
+// Claude FTMO's closed trades on this phone (29 Nov 2026). Tap the bell to
+// turn on / off. The bot sends them; this only signs the phone up.
+function b64ToBytes(b64: string): ArrayBuffer {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out.buffer;
+}
+
+function NotifyBell({ say }: { say: (t: string) => void }) {
+  const [state, setState] = useState<"hidden" | "off" | "on" | "busy">("hidden");
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)
+        || !("Notification" in window)) return;
+    navigator.serviceWorker.register("/sw.js")
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((sub) => setState(sub && Notification.permission === "granted" ? "on" : "off"))
+      .catch(() => setState("off"));
+  }, []);
+
+  if (state === "hidden") return null;
+
+  const turnOn = async () => {
+    setState("busy");
+    try {
+      if ((await Notification.requestPermission()) !== "granted") {
+        say("Notifications are blocked for this site. Allow them in the browser settings, then try again.");
+        setState("off");
+        return;
+      }
+      const r = await fetch("/api/push");
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "Couldn't turn them on");
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(j.publicKey) });
+      const s = await fetch("/api/push", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: sub.toJSON() }),
+      });
+      if (!s.ok) throw new Error((await s.json()).error ?? "Couldn't save it");
+      setState("on");
+      say("Notifications on: Claude FTMO's TP / SL will pop up on this phone.");
+    } catch (e) {
+      setState("off");
+      say((e as Error).message);
+    }
+  };
+
+  const turnOff = async () => {
+    setState("busy");
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await fetch("/api/push", {
+          method: "DELETE", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
+        await sub.unsubscribe();
+      }
+      say("Notifications off on this phone.");
+    } catch { /* already off */ }
+    setState("off");
+  };
+
+  return (
+    <button className={`bell ${state === "on" ? "on" : ""}`} disabled={state === "busy"}
+      aria-label={state === "on" ? "Turn notifications off" : "Turn notifications on"}
+      onClick={() => (state === "on" ? turnOff() : turnOn())}>
+      {state === "on" ? "🔔" : "🔕"}
+    </button>
   );
 }
 
