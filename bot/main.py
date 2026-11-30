@@ -3123,11 +3123,11 @@ class Bot:
         if self.journal is not None:
             self.journal.note_rows(rows, login if isinstance(login, int) else None)
         if self.notifier is not None:
-            self._notify_closed(rows)
+            self._notify_closed(rows, now)
         if self.dashboard.available:
             self._calendar_backfilled = True
 
-    def _notify_closed(self, rows: list[dict[str, Any]]) -> None:
+    def _notify_closed(self, rows: list[dict[str, Any]], now: datetime | None = None) -> None:
         """Phone notification for each trade that has fully closed: none
         of its positions or pending orders left in MT5."""
         try:
@@ -3140,11 +3140,18 @@ class Bot:
                 m = re.search(r"s=([0-9a-f]{8})", str(o.get("comment") or ""))
                 if m:
                     open_keys.add(m.group(1))
-            verdict = getattr(self.daily_risk, "last", None)
-            daily = verdict.daily if verdict is not None else None
-            self.notifier.note(rows, open_keys, None if daily is None else float(daily.realised))  # type: ignore[union-attr]
+            when = now or datetime.now(timezone.utc)
+            self.notifier.note(rows, open_keys, lambda: self._day_total_now(when))  # type: ignore[union-attr]
         except Exception:  # noqa: BLE001
             logger.exception("push: checking closed trades failed (trading not affected)")
+
+    def _day_total_now(self, now: datetime) -> float | None:
+        """Today's closed P&L read fresh from MT5 (not the cached risk
+        check, which can be minutes old and miss the trade that just
+        closed)."""
+        self.daily_risk.invalidate()
+        daily = self.daily_risk.check(now, self._risk_now()).daily
+        return None if daily is None else float(daily.realised)
 
     def _run_dashboard_pass(self, now: datetime, *, bid: float, ask: float) -> None:
         if not hasattr(self, "dashboard"):

@@ -24,7 +24,7 @@ from __future__ import annotations
 import base64
 import json
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -59,6 +59,14 @@ def _ts(v: Any) -> datetime:
     return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
 
 
+def _read_total(fn: Callable[[], float | None]) -> float | None:
+    try:
+        return fn()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"push: reading today's total failed ({exc}); sent without it")
+        return None
+
+
 class TradeNotifier:
     def __init__(self, supabase: Any, *, title: str, started: datetime,
                  key_path: str | Path = "keys/push_vapid.pem") -> None:
@@ -76,11 +84,14 @@ class TradeNotifier:
     # ---- called from the bot loop ----------------------------------------
 
     def note(self, rows: list[dict[str, Any]], open_keys: Iterable[str],
-             day_total: float | None) -> list[str]:
+             day_total: float | None | Callable[[], float | None]) -> list[str]:
         """``rows``: closed_trades rows (every closed position). A setup is
         done when none of its positions is still open. Only trades that
         closed after the bot started are sent (no flood on restart).
-        Returns the keys sent this time."""
+        ``day_total`` may be a function: it's then called once, only when
+        something is about to be sent, so the total is read fresh and
+        includes the trade that just closed (30 Nov 2026: a stale total
+        left out the last layer). Returns the keys sent this time."""
         if time.monotonic() < self._off_until:
             return []
         open_set = set(open_keys)
@@ -96,6 +107,8 @@ class TradeNotifier:
                 self._sent.add(key)          # closed before this run: never sent
                 continue
             self._sent.add(key)
+            if callable(day_total):
+                day_total = _read_total(day_total)
             profit = sum(float(r["profit"]) for r in rs)
             body = message(profit, day_total)
             self._pool.submit(self._send_all, body, key)

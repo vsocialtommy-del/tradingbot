@@ -78,8 +78,9 @@ def test_summarise_day_tracks_the_best_and_entry_commission() -> None:
 
 
 def test_claude_ftmo_has_the_lock_and_the_m5_bot_doesnt() -> None:
+    # Starts at +£80 since 30 Nov 2026 (was +£100).
     ftmo = build_profile("m1", plan=True)[0]
-    assert (ftmo.risk.giveback_after, ftmo.risk.giveback_keep) == (100.0, 0.5)
+    assert (ftmo.risk.giveback_after, ftmo.risk.giveback_keep) == (80.0, 0.5)
     assert build_profile("m5")[0].risk.giveback_after is None
     assert build_profile("m1")[0].risk.giveback_after is None
 
@@ -87,5 +88,18 @@ def test_claude_ftmo_has_the_lock_and_the_m5_bot_doesnt() -> None:
 def test_dashboard_risk_change_keeps_the_lock() -> None:
     # plan_risk is re-applied when the dashboard risk setting changes.
     r = plan_risk(RiskConfig(risk_per_trade=80.0), PlanConfig())
-    assert r.giveback_after == 100.0 and r.risk_per_trade == 80.0
+    assert r.giveback_after == 80.0 and r.risk_per_trade == 80.0
     assert plan_risk(RiskConfig(), PlanConfig(profit_lock_after=None)).giveback_after is None
+
+
+@pytest.mark.parametrize("realised, peak, blocked", [
+    (79.0, 79.0, False),     # never reached +80: off
+    (30.0, 79.0, False),
+    (41.0, 80.0, False),     # above half of +80
+    (40.0, 80.0, True),      # half of +80
+    (85.51, 85.51, False),   # this morning: at the best, keep going
+    (42.0, 85.51, True),
+])
+def test_claude_ftmo_lock_starts_at_80(realised, peak, blocked) -> None:
+    ftmo = build_profile("m1", plan=True)[0]
+    assert check_risk(_day(realised, peak), ftmo.risk).blocked is blocked
