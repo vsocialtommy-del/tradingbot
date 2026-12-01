@@ -103,6 +103,19 @@ def trades_from_deals(deals: list[dict[str, Any]], setups: dict[str, dict[str, A
     return df
 
 
+def trades_from_parts(parts: list[tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]]
+                      ) -> pd.DataFrame:
+    """Trades from several replays (e.g. the four quarters). Each replay
+    numbers its tickets and setups from the start, so they're kept apart
+    (key ``"<part>:<setup>"``)."""
+    frames = []
+    for i, (deals, setups) in enumerate(parts):
+        t = trades_from_deals(deals, setups)
+        t["key"] = f"{i}:" + t["key"]
+        frames.append(t)
+    return pd.concat(frames).sort_values("opened").reset_index(drop=True)
+
+
 def ftmo_day(t: pd.Timestamp) -> str:
     return str(t.tz_convert(PRAGUE).date())
 
