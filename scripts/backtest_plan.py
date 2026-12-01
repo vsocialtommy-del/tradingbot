@@ -112,16 +112,14 @@ def report(a: argparse.Namespace) -> None:
         lock_half_then_50,
         lock_none,
         summary,
-        trades_from_deals,
+        trades_from_parts,
     )
-    deals: list = []
-    setups: dict = {}
+    parts = []
     for p in a.parts:
         with open(p, "rb") as f:
             d = pickle.load(f)
-        deals += d["deals"]
-        setups.update(d["setups"])
-    trades = trades_from_deals(deals, setups)
+        parts.append((d["deals"], d["setups"]))
+    trades = trades_from_parts(parts)
     variants = {
         "No lock": lock_none,
         "Half of best (live, from +£80)": lock_half(80.0),
