@@ -145,7 +145,16 @@ class ReplayResult:
 class Replay:
     def __init__(self, m1: pd.DataFrame, m5: pd.DataFrame, near: dict[str, pd.Series], *,
                  start: pd.Timestamp, end: pd.Timestamp, costs: BrokerCosts | None = None,
-                 every_minute: bool = False, state_dir: str = "backtest_work") -> None:
+                 every_minute: bool = False, state_dir: str = "backtest_work",
+                 live_rules: bool = False,
+                 lock_schedule: list[tuple[pd.Timestamp, float | None]] | None = None) -> None:
+        """``live_rules``: keep the profit lock and the drawdown breaker on,
+        as live (for checking the replay against the real account; a year's
+        test leaves them off and applies them afterwards, :mod:`.report`).
+        ``lock_schedule``: (UTC time, lock start £) changes to make on the
+        way, e.g. the 30 Nov 2026 move from +£100 to +£80."""
+        self.live_rules = live_rules
+        self.lock_schedule = sorted(lock_schedule or [])
         self.m1df, self.m5df = m1, m5
         self.start, self.end = start, end
         self.market = Market(m1, m5)
@@ -172,8 +181,11 @@ class Replay:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         state = self.state_dir / "replay_plan_state.json"
         state.unlink(missing_ok=True)
-        plan = replace(cfg.plan, profit_lock_after=None, drawdown_steps=(),
-                       state_file=str(state))
+        if self.live_rules:
+            plan = replace(cfg.plan, state_file=str(state))
+        else:
+            plan = replace(cfg.plan, profit_lock_after=None, drawdown_steps=(),
+                           state_file=str(state))
         cfg = replace(
             cfg, plan=plan, risk=bot_main.plan_risk(cfg.risk, plan),
             push_title=None, journal_since=None,
@@ -288,6 +300,10 @@ class Replay:
             run_bot = self.every_minute or self.flags.any or busy or busy_tail > 0
             t = t_all[k]
             off = broker_offset(t)
+            while self.lock_schedule and self.lock_schedule[0][0] <= t - off:
+                _, after = self.lock_schedule.pop(0)
+                self.bot.config = replace(
+                    self.bot.config, risk=replace(self.bot.config.risk, giveback_after=after))
             pts = _path(o[k], h[k], l[k], c[k])
             self.market.start_minute(k, pts[0])
             if not run_bot:
