@@ -508,6 +508,11 @@ class Bot:
         self._trend_filter = "on" if self.config.direction_gate.enabled else "off"
         self._trend_filter_raw: Any = None
         self._deferred_seen: dict[tuple[str, float, float], float] = {}
+        # Last "deferred" reason logged per zone, so a zone waiting for
+        # price is logged once (plus a reminder every 10 min), not every
+        # second. The every-second lines were 99.9% of the log and pushed
+        # anything older than about a day out of the rotation.
+        self._defer_logged: dict[tuple[str, float, float], tuple[str, float]] = {}
         self._started_at = datetime.now(timezone.utc)
         self._version = _git_version()
         if self.config.news_source == "forexfactory":
@@ -2433,26 +2438,29 @@ class Bot:
             self._note_waiting_zone(zone)
             far = (f"ask {ask:.2f} below zone.bottom" if zone.direction == "BUY"
                    else f"bid {bid:.2f} above zone.top")
-            logger.info(
+            self._log_defer(
+                zone, "gap",
                 f"new setup deferred: {zone.direction} zone {zone.bottom:.2f}-"
                 f"{zone.top:.2f}, current {far} (past the far side); "
-                f"not firing into a gap"
+                f"not firing into a gap",
             )
             return False
         if zone.direction == "BUY" and bid > zone.top:
             self._note_waiting_zone(zone)
-            logger.info(
+            self._log_defer(
+                zone, "retest",
                 f"new setup deferred: BUY zone {zone.bottom:.2f}-"
                 f"{zone.top:.2f}, current bid {bid:.2f} above zone.top; "
-                f"waiting for price to retest"
+                f"waiting for price to retest",
             )
             return False
         if zone.direction == "SELL" and ask < zone.bottom:
             self._note_waiting_zone(zone)
-            logger.info(
+            self._log_defer(
+                zone, "retest",
                 f"new setup deferred: SELL zone {zone.bottom:.2f}-"
                 f"{zone.top:.2f}, current ask {ask:.2f} below zone.bottom; "
-                f"waiting for price to retest"
+                f"waiting for price to retest",
             )
             return False
 
@@ -2462,7 +2470,8 @@ class Bot:
             if spread > self.config.risk.max_spread:
                 logger.info(
                     f"new setup deferred: spread {spread:.2f} > "
-                    f"{self.config.risk.max_spread:.2f}"
+                    f"{self.config.risk.max_spread:.2f} ({zone.direction} zone "
+                    f"{zone.bottom:.2f}-{zone.top:.2f}, bid {bid:.2f} ask {ask:.2f})"
                 )
                 return False
 
@@ -2915,6 +2924,22 @@ class Bot:
     # ------------------------------------------------------------------ #
     # Phone dashboard (Nov 2026)
     # ------------------------------------------------------------------ #
+
+    def _log_defer(self, zone: ValidatedZone, reason: str, msg: str) -> None:
+        """Log a 'new setup deferred' line once per zone and reason, then
+        again only every 10 min while it keeps waiting."""
+        logged = getattr(self, "_defer_logged", None)
+        if logged is None:
+            logged = self._defer_logged = {}
+        key = (zone.direction, round(float(zone.top), 2), round(float(zone.bottom), 2))
+        now = time.monotonic()
+        last = logged.get(key)
+        if last is not None and last[0] == reason and now - last[1] < 600.0:
+            return
+        if len(logged) > 500:
+            logged.clear()
+        logged[key] = (reason, now)
+        logger.info(msg)
 
     def _note_waiting_zone(self, zone: ValidatedZone) -> None:
         """A zone that passed every check and is waiting for price."""
@@ -3710,11 +3735,13 @@ def main() -> None:
             "start_bots.bat). Close that one first; not starting a second copy."
         )
         raise SystemExit(ALREADY_RUNNING_EXIT)
-    # Log file (INFO and up) next to the code, one per bot, kept small.
+    # Log file (INFO and up) next to the code, one per bot: a new file
+    # each midnight, zipped, kept 14 days so a fortnight of trades can be
+    # checked against the backtest.
     try:
         logger.add(
-            f"logs/{args.bot}.log", level="INFO", rotation="20 MB", retention=5,
-            enqueue=True, encoding="utf-8",
+            f"logs/{args.bot}.log", level="INFO", rotation="00:00",
+            retention="14 days", compression="zip", enqueue=True, encoding="utf-8",
         )
     except Exception:
         logger.warning("could not open the log file; logging to the window only")
