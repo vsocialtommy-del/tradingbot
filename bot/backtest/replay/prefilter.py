@@ -43,7 +43,7 @@ MARGIN = 0.6
 """Points of slack on every test (gap tolerance 0.5 + rounding)."""
 SPREAD_MAX = 1.5
 """Ask can be this far above the bid in the test (wider than any spread
-the bot trades into: max_spread is 0.50)."""
+the bot trades into: max_spread is 0.65)."""
 SL_FRAC = 0.3
 TP_BUFFER = 0.3
 

@@ -54,8 +54,11 @@ class RiskConfig:
     max_loss_streak: int | None = None
     """Stop for the day after this many losing trades IN A ROW (a win
     resets it, a breakeven doesn't). None = off. M1 bot: 4 (12 Nov 2026)."""
-    max_spread: float = 0.50
-    """Max ask - bid (price units, $0.50) to open a new trade."""
+    max_spread: float = 0.65
+    """Max ask - bid (price units) to open a new trade. 0.65 since 7 Dec
+    2026 (was 0.50): FTMO's night spread (23:00-06:00 UK) sits at
+    0.50-0.61, so 0.50 was skipping normal night setups; 0.65 still
+    blocks news spikes (1.20+)."""
     max_lot: float = 2.0
     """Safety cap on any single layer."""
     lot_step: float = 0.01
