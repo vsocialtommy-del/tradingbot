@@ -96,10 +96,10 @@ def test_m5_bot_has_the_three_rules() -> None:
     assert (m5.h1_trend_ema_period, m5.min_reward_frac, m5.risk.max_trades_per_day) == (50, 0.3, 3)
 
 
-def test_claude_ftmo_has_the_h1_trend_and_m5_minimum_reward() -> None:
+def test_claude_ftmo_has_the_h1_trend_and_minimum_reward() -> None:
     ftmo = build_profile("m1", plan=True)[0]
     assert ftmo.h1_trend_ema_period == 50
-    assert ftmo.min_reward_frac == 0.3 and ftmo.min_reward_frac_m1 is None
+    assert ftmo.min_reward_frac == 0.3 and ftmo.min_reward_frac_m1 == 0.3
     assert ftmo.risk.max_trades_per_day is None
     m1 = build_profile("m1")[0]
     assert m1.h1_trend_ema_period is None and m1.min_reward_frac is None

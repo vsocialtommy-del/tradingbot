@@ -366,8 +366,8 @@ class BotLoopConfig:
     this share of the SL distance (0.3 = TP at least 30% of the risk
     away). None = off. M5 bot and Claude FTMO's M5 zones: 0.3 (24 Nov 2026)."""
     min_reward_frac_m1: float | None = None
-    """The same for M1 W / M zones. None = off (24 Nov 2026: Claude FTMO
-    keeps every M1 zone until live slippage is measured)."""
+    """The same for M1 W / M zones. None = off. Claude FTMO: 0.3 since
+    8 Dec 2026 (was off until there was live data)."""
     ohlc_timeframe: Literal["M1", "M5"] = "M5"
     """Entry timeframe: zones, the close exit and the layer logic all run
     on these bars. ``M5`` for the M5 bot, ``M1`` for the M1 bot

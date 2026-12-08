@@ -264,6 +264,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
             # FTMO (24 Nov 2026 ~21:50 UK).
             cfg = replace(cfg, plan=pc, risk=plan_risk(fixed, pc), h1_trend_ema_period=50,
                           min_reward_frac=0.3,
+                          # 8 Dec 2026 (Tommy): M1 zones too. FTMO history 25 Nov -
+                          # 8 Dec: typical TP 2.1 pts vs SL 5.4 pts; the 27 M1
+                          # setups with a TP under 0.3 x the SL made -£111 (14 wins
+                          # averaging a few £, 5 full losses).
+                          min_reward_frac_m1=0.3,
                           journal_since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                           journal_label="CLAUDE FTMO",
                           # 29 Nov 2026: phone notification on every closed trade,
