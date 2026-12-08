@@ -343,6 +343,10 @@ class BotLoopConfig:
     friday_close_at: str | None = None
     """...and close every open trade / cancel pending orders at this UK
     time ("21:45"), so nothing is held over the weekend. None = off."""
+    no_new_trades_uk: tuple[tuple[str, str], ...] = ()
+    """UK time windows with no new trades, e.g. (("13:00", "15:00"),),
+    start included, end not. Open trades and their pending layers keep
+    running; zones keep updating. Empty = off."""
     news_source: Literal["forexfactory", "supabase"] = "forexfactory"
     """Where news comes from: the bot downloads Forex Factory's weekly
     calendar itself, or the old Supabase ``news_events`` table."""
@@ -970,6 +974,14 @@ class Bot:
             self._weekend_logged = weekend
 
         placement_blocked = weekend >= 1
+        quiet = self._quiet_window(now)
+        if quiet != getattr(self, "_quiet_logged", None):
+            if quiet:
+                logger.info(f"pause: no new trades {quiet[0]}-{quiet[1]} UK (open trades keep running)")
+            elif getattr(self, "_quiet_logged", None):
+                logger.info("pause: over, new trades allowed again")
+            self._quiet_logged = quiet
+        placement_blocked = placement_blocked or quiet is not None
         paused = self._is_paused(now)
         if True:  # zones keep updating while switched off; only placement stops
             daily_halt_result = (
@@ -1796,6 +1808,17 @@ class Bot:
             f"next-signal: BUY={outcome.get('BUY')} "
             f"SELL={outcome.get('SELL')}"
         )
+
+    def _quiet_window(self, now: datetime) -> tuple[str, str] | None:
+        """The ``no_new_trades_uk`` window ``now`` is in (UK clock), or None."""
+        windows = self.config.no_new_trades_uk
+        if not windows:
+            return None
+        hm = now.astimezone(ZoneInfo("Europe/London")).strftime("%H:%M")
+        for start, end in windows:
+            if start <= hm < end:
+                return (start, end)
+        return None
 
     def _friday_phase(self, now: datetime) -> int:
         """0 = normal, 1 = Friday no-new-trades window, 2 = Friday close
