@@ -17,7 +17,6 @@ from tests.test_main import (  # noqa: F401
 )
 
 
-
 def _on(b):
     _xautism(b)
     b.config = replace(b.config, no_new_trades_uk=(("13:00", "15:00"),))
