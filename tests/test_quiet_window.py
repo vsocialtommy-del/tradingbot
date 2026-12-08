@@ -16,7 +16,6 @@ from tests.test_main import (  # noqa: F401
     mock_supabase,
 )
 
-UTC = UTC
 
 
 def _on(b):
