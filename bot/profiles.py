@@ -270,6 +270,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # trades checked every 20 s so it arrives quickly.
                           push_title="Claude FTMO", dashboard_trades_seconds=20.0,
                           # 27 Nov 2026: flat before the weekend (FTMO Standard).
-                          friday_no_new_after="20:00", friday_close_at="21:45")
+                          friday_no_new_after="20:00", friday_close_at="21:45",
+                          # 8 Dec 2026 (Tommy): no new trades 13:00-15:00 UK. FTMO
+                          # history 25 Nov - 8 Dec: 6 setups there, 1 win 5 losses,
+                          # -£279 (US data / New York open, stops slipping to
+                          # -£57 average). Open trades keep running.
+                          no_new_trades_uk=(("13:00", "15:00"),))
         return cfg, m1_pipeline
     raise ValueError(f"unknown bot {name!r} (expected one of {sorted(ENV_FILES)})")
