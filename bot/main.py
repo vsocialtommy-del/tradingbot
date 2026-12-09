@@ -263,6 +263,11 @@ class BotLoopConfig:
     opened from this time on, 30 min after it closes. None = off."""
     journal_label: str = ""
     """Bot name printed on the pictures (e.g. "CLAUDE FTMO")."""
+    dashboard_settings: bool = True
+    """Take risk / max losses / trend filter from the dashboard (bot_config).
+    False = keep the profile's own settings whatever the dashboard says
+    (the M5 slot running the Claude FTMO copy, 9 Dec 2026). The on/off
+    switch and pause still work either way."""
     journal_seconds: float = 20.0
     push_title: str | None = None
     """Phone notifications (29 Nov 2026): when set, every fully closed
@@ -1124,6 +1129,8 @@ class Bot:
         """Risk / max losses set on the dashboard (bot_config ``risk`` and
         ``max_losses``; null = the bot's own setting). A bad value is
         logged and ignored, the last good settings stay."""
+        if not self.config.dashboard_settings:
+            return
         try:
             vals = self.supabase.get_config_values(["risk", "max_losses", "trend_filter"])
         except Exception:
@@ -3740,10 +3747,11 @@ def main() -> None:
         risk = args.risk or os.environ.get("RISK") or None
         max_losses = args.max_losses or os.environ.get("MAX_LOSSES") or None
     try:
-        plan_on = (
-            args.bot == "m1"
-            and os.environ.get("M1_PLAN", "on").strip().lower() not in ("off", "0", "no", "false")
-        )
+        # 9 Dec 2026: the M5 slot runs an exact copy of Claude FTMO on the
+        # M5 demo account (M5_PLAN=off in .env brings the M5 bot back).
+        plan_on = os.environ.get(
+            "M1_PLAN" if args.bot == "m1" else "M5_PLAN", "on",
+        ).strip().lower() not in ("off", "0", "no", "false")
         if plan_on:
             risk = None
             max_losses = None

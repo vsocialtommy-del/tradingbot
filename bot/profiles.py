@@ -151,11 +151,28 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
 
     ``risk`` (M1 only): see :func:`parse_risk`; default 10%.
     ``max_losses`` (M1 only): losing trades a day before it stops; default 2.
-    ``plan`` (M1 only): Claude's plan (see the module docstring)."""
+    ``plan``: Claude's plan (see the module docstring). On ``m5`` it is an
+    exact copy of the Claude FTMO profile for the M5 demo account."""
     from bot.main import BotLoopConfig  # local import: main imports this module
 
     base = BotLoopConfig()
     pipeline = StrategyPipelineConfig()
+    if name == "m5" and plan:
+        # 9 Dec 2026 (Tommy): the M5 slot runs an exact copy of Claude FTMO
+        # on the M5 demo account, side by side with the real one, to see what
+        # FTMO's spread and slippage do to the same trades. Same rules, same
+        # £50, same lock and breaker (its own peak, from the demo's balance).
+        # Only the bookkeeping differs: it shows on the M5 dashboard card, no
+        # phone notifications, its own photo journal and its own peak file,
+        # and the M5 card's risk / trend settings are ignored so nothing on
+        # the dashboard can make it trade differently.
+        cfg, m1_pipeline = build_profile("m1", plan=True)
+        return replace(
+            cfg, bot_name="M5", push_title=None, dashboard_settings=False,
+            journal_label="CLAUDE DEMO",
+            journal_since=datetime(2026, 12, 9, 7, 0, tzinfo=timezone.utc),
+            plan=replace(cfg.plan, state_file="logs/plan_state_m5.json"),
+        ), m1_pipeline
     if name == "m5":
         if risk is not None:
             raise ValueError("the risk switch is for the M1 bot only; the M5 bot stays at £100")
