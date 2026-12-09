@@ -68,6 +68,7 @@ from __future__ import annotations
 import os
 import re
 import signal
+import sys
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -3766,6 +3767,16 @@ def main() -> None:
             "start_bots.bat). Close that one first; not starting a second copy."
         )
         raise SystemExit(ALREADY_RUNNING_EXIT)
+    # 9 Dec 2026: a line that keeps repeating (e.g. every second while the
+    # WiFi is down) is shown once every 10 min instead, in the window and
+    # the file. 8 hours offline had made 1.2 GB per log file.
+    from bot.logging.repeat_limit import RepeatLimiter
+    try:
+        logger.remove(0)
+        logger.add(sys.stderr, level=os.environ.get("LOGURU_LEVEL", "DEBUG"),
+                   filter=RepeatLimiter())
+    except ValueError:
+        pass
     # Log file (INFO and up) next to the code, one per bot: a new file
     # each midnight, zipped, kept 14 days so a fortnight of trades can be
     # checked against the backtest.
@@ -3773,6 +3784,7 @@ def main() -> None:
         logger.add(
             f"logs/{args.bot}.log", level="INFO", rotation="00:00",
             retention="14 days", compression="zip", enqueue=True, encoding="utf-8",
+            filter=RepeatLimiter(),
         )
     except Exception:
         logger.warning("could not open the log file; logging to the window only")

@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from loguru import logger
 
@@ -65,6 +66,9 @@ KEY_DIR_NAME = "keys"
 STALE_AFTER = timedelta(minutes=10)
 STOP_TIMEOUT = 45.0
 STATE_FILE = ROOT / "logs" / "supervisor_state.json"
+
+
+UK = ZoneInfo("Europe/London")
 
 
 def _now() -> datetime:
@@ -213,6 +217,18 @@ class Channel:
         self.label = label
         self._off_until = 0.0
         self._warned = False
+        self._down_since: datetime | None = None
+
+    def _ok(self) -> None:
+        """A call to Supabase worked: say so once if it had been failing."""
+        if self._down_since is not None:
+            mins = int((_now() - self._down_since).total_seconds() // 60)
+            logger.info(
+                f"{self.label}: connection back, offline since "
+                f"{self._down_since.astimezone(UK):%d %b %H:%M} UK "
+                f"({mins // 60}h {mins % 60}m)"
+            )
+            self._down_since = None
 
     def _failed(self, what: str, exc: Exception) -> None:
         if _missing_table(exc):
@@ -224,8 +240,15 @@ class Channel:
                 )
                 self._warned = True
             self._off_until = time.monotonic() + 300
-        else:
-            logger.warning(f"{self.label}: {what} failed ({exc})")
+        elif self._down_since is None:
+            # 9 Dec 2026: once per outage, not every 2 s (8 hours offline
+            # had filled the logs).
+            self._down_since = _now()
+            logger.warning(
+                f"{self.label}: {what} failed ({exc}). Can't reach the dashboard "
+                f"from {self._down_since.astimezone(UK):%H:%M} UK; bots keep "
+                "running, retrying quietly"
+            )
 
     @property
     def available(self) -> bool:
@@ -241,6 +264,7 @@ class Channel:
                 .order("created_at").limit(10).execute()
             )
             self._warned = False
+            self._ok()
             return list(res.data or [])
         except Exception as exc:  # noqa: BLE001
             self._failed("reading commands", exc)
@@ -304,6 +328,7 @@ class Channel:
                     "data": {}, **row,
                 }).execute()
             self._warned = False
+            self._ok()
         except Exception as exc:  # noqa: BLE001
             self._failed("heartbeat", exc)
 
