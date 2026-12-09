@@ -316,6 +316,7 @@ class TestM1MaxLosses:
 
     def test_m5_ignores_max_losses_env(self, mocker, monkeypatch) -> None:
         monkeypatch.setenv("MAX_LOSSES", "10")
+        monkeypatch.setenv("M5_PLAN", "off")   # the plain M5 bot
         mocker.patch.object(sys, "argv", ["bot.main"])
         mocker.patch.object(main_mod, "load_dotenv")
         mocker.patch.object(main_mod.MT5Connector, "from_env", return_value=MagicMock())
