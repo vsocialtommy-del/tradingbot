@@ -55,7 +55,10 @@ type DayTrade = {
 
 const TZ = "Europe/London";
 // 19 Nov 2026: the M1 bot running Claude's plan shows as "CLAUDE FTMO".
-const botName = (b: BotRow) => (b.status?.data?.plan ? "CLAUDE FTMO" : `${b.bot} BOT`);
+// 10 Dec 2026: the M5 slot runs the same copy on the demo account, so it
+// shows as "CLAUDE DEMO" to tell the two apart.
+const botName = (b: BotRow) =>
+  b.status?.data?.plan ? (b.bot === "M5" ? "CLAUDE DEMO" : "CLAUDE FTMO") : `${b.bot} BOT`;
 const sym = (cur?: string) => (cur === "USD" ? "$" : cur === "EUR" ? "€" : "£");
 const money = (v: number, cur?: string, dp = 0) =>
   `${v < 0 ? "−" : ""}${sym(cur)}${Math.abs(v).toLocaleString("en-GB", { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;
