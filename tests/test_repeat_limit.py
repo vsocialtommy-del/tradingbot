@@ -61,6 +61,68 @@ def test_other_lines_not_affected() -> None:
     assert lim(_rec(line=99))
 
 
+def _err(line: int = 30) -> dict:
+    r = _rec(line, "config refresh: kill_switch read failed")
+    r["exception"] = object()            # stands in for loguru's traceback
+    return r
+
+
+def test_slow_repeating_errors_show_the_report_once() -> None:
+    # 11 Dec 2026: an error with a ~10 KB report every 30 s for 6.5 hours.
+    clock = [0.0]
+    lim = RepeatLimiter(clock=lambda: clock[0])
+    shown = []
+    for i in range(int(6.5 * 3600 / 30)):
+        clock[0] = i * 30.0
+        r = _err()
+        if lim(r):
+            shown.append(r)
+    assert shown[0]["exception"] is not None          # first one in full
+    assert all(r["exception"] is None for r in shown[1:])   # reminders: no report
+    assert len(shown) <= 1 + 6.5 * 6 + 1              # was 780
+    assert "still failing" in shown[1]["message"]
+
+
+def test_error_shows_in_full_again_after_a_quiet_spell() -> None:
+    clock = [0.0]
+    lim = RepeatLimiter(clock=lambda: clock[0])
+    assert lim(_err())
+    clock[0] = 30.0
+    assert not lim(_err())
+    clock[0] = 30.0 + 600.0                            # quiet for 10 min
+    r = _err()
+    assert lim(r) and r["exception"] is not None
+
+
+def test_errors_on_other_lines_still_show() -> None:
+    clock = [0.0]
+    lim = RepeatLimiter(clock=lambda: clock[0])
+    assert lim(_err(30))
+    clock[0] = 5.0
+    assert lim(_err(40))
+    assert lim(_rec(50))                              # normal lines untouched
+
+
+def test_real_loguru_reminder_has_no_traceback() -> None:
+    import io
+    clock = [0.0]
+    buf = io.StringIO()
+    hid = logger.add(buf, filter=RepeatLimiter(clock=lambda: clock[0]), format="{message}")
+    try:
+        for t in (0.0, 30.0, 330.0, 630.0):
+            clock[0] = t
+            try:
+                raise ConnectionError("getaddrinfo failed")
+            except ConnectionError:
+                logger.exception("config refresh failed")
+    finally:
+        logger.remove(hid)
+    out = buf.getvalue()
+    assert out.count("Traceback") == 1
+    assert out.count("config refresh failed") == 2
+    assert "still failing: 2 more like this hidden" in out
+
+
 def test_supervisor_logs_outage_once_and_recovery() -> None:
     lines: list[str] = []
     sink = logger.add(lambda m: lines.append(str(m)), level="INFO", format="{message}")
