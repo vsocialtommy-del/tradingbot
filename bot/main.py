@@ -232,6 +232,13 @@ def _base_formed_after(candidate: Any, dead_at: datetime) -> bool:
 # --------------------------------------------------------------------------- #
 
 
+def tp_with_live_spread(direction: str, tp: float, spread: float) -> float:
+    """TP1 moved closer to the entry by ``spread`` (11 Dec 2026): down for a
+    buy, up for a sell."""
+    spread = max(float(spread), 0.0)
+    return round(tp - spread, 2) if direction == "BUY" else round(tp + spread, 2)
+
+
 @dataclass(frozen=True)
 class BotLoopConfig:
     """Cadence + assembly knobs for the orchestrator."""
@@ -374,6 +381,14 @@ class BotLoopConfig:
     min_reward_frac_m1: float | None = None
     """The same for M1 W / M zones. None = off. Claude FTMO: 0.3 since
     8 Dec 2026 (was off until there was live data)."""
+    tp_live_spread: bool = False
+    """Live-spread TP (11 Dec 2026, Tommy): move TP1 closer to the entry by
+    the spread at the moment the trade is placed, on buys and sells, on top
+    of the usual 0.3 buffer before the BOS. A sell's TP closes on the ask
+    (one spread above the chart), so on FTMO's ~0.5 spread a sell needed
+    price to go past the BOS to fill; 11 Dec 04:38 sell missed TP on FTMO
+    while the same trade hit on the demo. Claude FTMO (and its demo copy):
+    on."""
     ohlc_timeframe: Literal["M1", "M5"] = "M5"
     """Entry timeframe: zones, the close exit and the layer logic all run
     on these bars. ``M5`` for the M5 bot, ``M1`` for the M1 bot
@@ -617,6 +632,7 @@ class Bot:
                if self.config.min_reward_frac else "")
             + (f", M1 zones' TP at least {self.config.min_reward_frac_m1:g} x the SL distance"
                if self.config.min_reward_frac_m1 else "")
+            + (", TP moved closer by the live spread" if self.config.tp_live_spread else "")
         )
         if self.config.plan is not None:
             pc = self.config.plan
@@ -2648,6 +2664,20 @@ class Bot:
                     f"{risk_pts:.2f} pts of risk (needs {frac:g} x)"
                 )
                 return False
+        # 2b2. Live-spread TP (11 Dec 2026, Tommy): bring TP1 closer by the
+        # spread right now, buys and sells, so the broker's spread can't
+        # stop it filling at the level price usually turns at. The minimum
+        # reward check above still uses the BOS-based TP, so the same
+        # zones get traded; the spread check below uses the moved TP, so a
+        # win still covers the spread.
+        if self.config.tp_live_spread:
+            spread_now = max(float(ask) - float(bid), 0.0)
+            moved = tp_with_live_spread(zone.direction, float(tp1_price), spread_now)
+            logger.info(
+                f"TP moved closer by the {spread_now:.2f} spread: "
+                f"{float(tp1_price):.2f} -> {moved:.2f}"
+            )
+            tp1_price = moved
         # 2c. Bug fix (26 Nov 2026): never place a trade whose TP1 can't
         # cover the spread. On FTMO (~0.4 spread) an M1 sell was placed at
         # 3572.19 with TP1 3572.20, on the wrong side of the entry, so even
