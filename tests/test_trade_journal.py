@@ -172,3 +172,47 @@ def test_old_pictures_are_redrawn() -> None:
     j.note_rows(_rows(), 540334604)
     _run(j, T0 + timedelta(minutes=45))
     assert len(sb.files) == 1 and sb.rows[-1]["data"]["v"] == 2
+
+
+def test_laptop_copy_saved_next_to_the_upload(tmp_path) -> None:
+    # 14 Dec 2026: picture + numbers also saved under logs/journal for Claude.
+    sb = FakeSB()
+    j = TradeJournal(sb, bot="M1", bot_label="CLAUDE FTMO", symbol="XAUUSD",
+                     since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
+                     default_tf="M1", local_dir=tmp_path)
+    j.note_rows(_rows(), 540334604)
+    _run(j, T0 + timedelta(minutes=45))
+    png = tmp_path / "M1/540334604/2026-11-26/124c34a8.png"
+    assert png.read_bytes() == sb.files["M1/540334604/2026-11-26/124c34a8.png"]
+    import json
+    info = json.loads(png.with_suffix(".json").read_text())
+    assert info["result"] == "WIN" and info["direction"] == "SELL"
+
+
+def test_no_laptop_copy_unless_asked(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    sb = FakeSB()
+    j = _journal(sb)
+    j.note_rows(_rows(), 540334604)
+    _run(j, T0 + timedelta(minutes=45))
+    assert len(sb.files) == 1 and not any(tmp_path.rglob("*.png"))
+
+
+def test_fetch_copies_old_pictures_once(tmp_path) -> None:
+    from bot.journal.fetch import fetch
+
+    class SB:
+        calls = 0
+
+        def trade_chart_rows(self, bot, since):
+            return [{"path": f"{bot}/1/2026-12-01/aaaa1111.png", "data": {"result": "LOSS"}}]
+
+        def download_file(self, bucket, path):
+            SB.calls += 1
+            assert bucket == "trade-charts"
+            return b"\x89PNGfake"
+
+    since = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    assert fetch(SB(), "M5", since, tmp_path) == (1, 0, 0)
+    assert (tmp_path / "M5/1/2026-12-01/aaaa1111.json").exists()
+    assert fetch(SB(), "M5", since, tmp_path) == (0, 1, 0) and SB.calls == 1
