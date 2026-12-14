@@ -382,6 +382,12 @@ class BotLoopConfig:
     min_reward_frac_m1: float | None = None
     """The same for M1 W / M zones. None = off. Claude FTMO: 0.3 since
     8 Dec 2026 (was off until there was live data)."""
+    min_sl_points: float | None = None
+    """Minimum stop (14 Dec 2026, Tommy): skip a zone whose SL is closer to
+    the entry than this many points. On a small stop the spread and stop
+    slippage are a big share of the risk. 12-month backtest (£50): 2,222
+    trades +£1,818, worst drawdown -£1,257, every quarter up, vs 3,398
+    trades +£1,708, -£2,211. None = off. Claude FTMO (and its demo copy): 4."""
     tp_live_spread: bool = False
     """Live-spread TP (11 Dec 2026, Tommy): move TP1 closer to the entry by
     the spread at the moment the trade is placed, on buys and sells, on top
@@ -595,6 +601,9 @@ class Bot:
         self._low_reward_zone_ids: set[UUID] = set()
         """Zones skipped for a TP too close to the entry: their TP, entry
         and SL don't change, so they are never tried again (as backtested)."""
+        self._small_stop_zone_ids: set[UUID] = set()
+        """Zones skipped for a stop under ``min_sl_points``: their entry and
+        SL don't change, so they are never tried again (as backtested)."""
         self._h1_skip_logged: dict[UUID, str] = {}
         self._spread_skip_logged: dict[UUID, str] = {}
         self._last_bad_tick_log: datetime | None = None
@@ -635,6 +644,7 @@ class Bot:
             + (f", M1 zones' TP at least {self.config.min_reward_frac_m1:g} x the SL distance"
                if self.config.min_reward_frac_m1 else "")
             + (", TP moved closer by the live spread" if self.config.tp_live_spread else "")
+            + (f", SL at least {self.config.min_sl_points:g} pts" if self.config.min_sl_points else "")
         )
         if self.config.plan is not None:
             pc = self.config.plan
@@ -2412,7 +2422,7 @@ class Bot:
                 f"{zone.bottom:.2f}-{zone.top:.2f} already traded"
             )
             return False
-        if zone_id in self._low_reward_zone_ids:
+        if zone_id in self._low_reward_zone_ids or zone_id in self._small_stop_zone_ids:
             return False
         fvg_levels = self._fvg_levels_for(zone)
         if (
@@ -2622,6 +2632,21 @@ class Bot:
                 f"{sl_validation.error}"
             )
             return False
+        # 1b. Minimum stop (14 Dec 2026, Tommy): skip a zone whose SL is
+        # under ``min_sl_points`` from the entry. Live 24 Nov - 14 Dec: stops
+        # under 4 pts won 39% on FTMO (-£91); a year's backtest kept the
+        # profit and cut the worst drawdown from -£2,211 to -£1,257.
+        if self.config.min_sl_points:
+            sl_pts = abs(float(entry_price) - float(sl_price))
+            if sl_pts < self.config.min_sl_points:
+                self._small_stop_zone_ids.add(zone_id)
+                logger.info(
+                    f"new setup skipped: {zone.direction} zone "
+                    f"{zone.bottom:.2f}-{zone.top:.2f} SL {float(sl_price):.2f} only "
+                    f"{sl_pts:.2f} pts from entry {float(entry_price):.2f} "
+                    f"(needs {self.config.min_sl_points:g})"
+                )
+                return False
 
         # 2. TP chain (PR #41): TP1 from L1 entry, TP2 from TP1, TP3
         # from TP2. TP1 is required — skip the setup if no peak. TP2
