@@ -13,14 +13,21 @@ few times, then left.
 
 Needs ``migrations/018_trade_charts.sql``; until it's run the journal
 switches itself off with one warning.
+
+14 Dec 2026 (Tommy): each picture and its numbers are also saved on the
+laptop, ``logs/journal/<bot>/<account>/<day>/<key>.png`` + ``.json``, so
+Claude can read them through the linked folder (the Supabase keys stay in
+.env). Older pictures: ``python -m bot.journal.fetch``.
 """
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -37,6 +44,17 @@ MAX_TRIES = 3
 # How much chart before the entry, at most (the zone may be older).
 LOOKBACK = {"M1": timedelta(hours=3), "M5": timedelta(hours=12)}
 LEAD_BARS = 25            # candles shown before the zone formed
+LOCAL_DIR = Path(__file__).resolve().parents[2] / "logs" / "journal"
+"""Where the laptop copies go (logs/ is git-ignored)."""
+
+
+def save_local(root: Path, path: str, png: bytes, info: dict[str, Any]) -> Path:
+    """Write ``<root>/<path>`` (the PNG) and the same name with ``.json``."""
+    out = root / path
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(png)
+    out.with_suffix(".json").write_text(json.dumps(info, indent=1, default=str), encoding="utf-8")
+    return out
 
 
 def _ts(v: Any) -> datetime:
@@ -81,8 +99,10 @@ class TradeJournal:
     def __init__(
         self, supabase: Any, *, bot: str, bot_label: str, symbol: str,
         since: datetime, default_tf: str, ema_period: int = 50,
+        local_dir: Path | None = None,
     ) -> None:
         self._sb = supabase
+        self.local_dir = local_dir
         self.bot = bot
         self.bot_label = bot_label
         self.symbol = symbol
@@ -192,6 +212,11 @@ class TradeJournal:
             "bot": self.bot, "account": account or 0, "setup_key": key, "path": path,
             "opened_at": first.isoformat(), "closed_at": last.isoformat(), "data": info,
         }], on_conflict="bot,account,setup_key")
+        if self.local_dir is not None:
+            try:
+                save_local(self.local_dir, path, png, info)
+            except OSError as exc:
+                logger.warning(f"journal: laptop copy of {key} not saved ({exc})")
         return path
 
     def build_trade(self, key: str, rows: list[dict[str, Any]], account: int | None,

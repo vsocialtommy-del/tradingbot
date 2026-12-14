@@ -596,6 +596,15 @@ class SupabaseLogger:
         self._client.storage.from_(bucket).upload(
             path, data, {"content-type": content_type, "upsert": "true"})
 
+    def download_file(self, bucket: str, path: str) -> bytes:
+        return self._client.storage.from_(bucket).download(path)
+
+    def trade_chart_rows(self, bot: str, since: datetime) -> list[dict[str, Any]]:
+        """trade_charts rows (path + numbers) for ``bot`` closed since ``since``."""
+        res = (self._client.table("trade_charts").select("setup_key,account,path,closed_at,data")
+               .eq("bot", bot).gte("closed_at", since.isoformat()).execute())
+        return list(res.data or [])
+
     # ---- bot_logs ----
     def log_event(
         self,

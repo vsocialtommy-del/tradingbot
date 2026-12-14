@@ -114,6 +114,7 @@ from bot.dashboard.bridge import (
     pick_closest_zones,
     positions_missing_open,
 )
+from bot.journal.journal import LOCAL_DIR as JOURNAL_LOCAL_DIR
 from bot.journal.journal import TradeJournal
 from bot.notify.push import TradeNotifier
 from bot.filters.forex_factory import ForexFactoryCalendar
@@ -527,6 +528,7 @@ class Bot:
                 symbol=self.config.symbol, since=self.config.journal_since,
                 default_tf=self.config.ohlc_timeframe,
                 ema_period=self.config.h1_trend_ema_period or 50,
+                local_dir=JOURNAL_LOCAL_DIR,
             )
         self._base_risk = self.config.risk
         self._live_risk_raw: tuple[Any, Any] = (None, None)
