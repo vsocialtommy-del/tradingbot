@@ -233,6 +233,25 @@ def _base_formed_after(candidate: Any, dead_at: datetime) -> bool:
 # --------------------------------------------------------------------------- #
 
 
+def range_position(direction: str, df: pd.DataFrame, price: float,
+                   hours: float = 4.0) -> float | None:
+    """Where ``price`` sits in the range of the closed candles of the last
+    ``hours`` (14 Dec 2026): 0 = at the best end for the trade (a buy at the
+    low, a sell at the high), 1 = at the worst end (a buy at the high, a
+    sell at the low). ``df``: the zone's candles, oldest first, the last one
+    still forming. None if there aren't enough candles or no range."""
+    if df is None or len(df) < 3:
+        return None
+    closed = df.iloc[:-1]
+    win = closed[closed.index >= df.index[-1] - pd.Timedelta(hours=hours)]
+    if len(win) < 2:
+        return None
+    hi, lo = float(win["high"].max()), float(win["low"].min())
+    if hi <= lo:
+        return None
+    return (price - lo) / (hi - lo) if direction == "BUY" else (hi - price) / (hi - lo)
+
+
 def tp_with_live_spread(direction: str, tp: float, spread: float) -> float:
     """TP1 moved closer to the entry by ``spread`` (11 Dec 2026): down for a
     buy, up for a sell."""
@@ -388,6 +407,13 @@ class BotLoopConfig:
     slippage are a big share of the risk. 12-month backtest (£50): 2,222
     trades +£1,818, worst drawdown -£1,257, every quarter up, vs 3,398
     trades +£1,708, -£2,211. None = off. Claude FTMO (and its demo copy): 4."""
+    max_range_pos: float | None = None
+    """4-hour range check (14 Dec 2026, Tommy): skip a trade whose price is
+    past this share of the last ``range_hours`` hours' range on the wrong
+    side for it (0.7 = no buys in the top 30% of the range, no sells in the
+    bottom 30%). Read fresh on every touch, so a skipped zone can still
+    trade later if price is lower in the range by then. None = off."""
+    range_hours: float = 4.0
     tp_live_spread: bool = False
     """Live-spread TP (11 Dec 2026, Tommy): move TP1 closer to the entry by
     the spread at the moment the trade is placed, on buys and sells, on top
@@ -602,6 +628,7 @@ class Bot:
         """Zones skipped for a TP too close to the entry: their TP, entry
         and SL don't change, so they are never tried again (as backtested)."""
         self._small_stop_zone_ids: set[UUID] = set()
+        self._range_skip_logged: dict[UUID, str] = {}
         """Zones skipped for a stop under ``min_sl_points``: their entry and
         SL don't change, so they are never tried again (as backtested)."""
         self._h1_skip_logged: dict[UUID, str] = {}
@@ -645,6 +672,8 @@ class Bot:
                if self.config.min_reward_frac_m1 else "")
             + (", TP moved closer by the live spread" if self.config.tp_live_spread else "")
             + (f", SL at least {self.config.min_sl_points:g} pts" if self.config.min_sl_points else "")
+            + (f", no buys in the top / sells in the bottom {(1 - self.config.max_range_pos) * 100:.0f}% "
+               f"of the last {self.config.range_hours:g} h range" if self.config.max_range_pos else "")
         )
         if self.config.plan is not None:
             pc = self.config.plan
@@ -2646,6 +2675,25 @@ class Bot:
                     f"{sl_pts:.2f} pts from entry {float(entry_price):.2f} "
                     f"(needs {self.config.min_sl_points:g})"
                 )
+                return False
+        # 1c. 4-hour range check (14 Dec 2026, Tommy): no buys near the top
+        # of the last 4 hours' range, no sells near its bottom. Year's
+        # backtest on FTMO prices (with stop 4+): entries in the worst 30%
+        # of the range won 48% and lost £734; skipping them took the year
+        # from +£2,067 to +£2,801 and the worst drawdown from -£1,507 to
+        # -£799. Not remembered: the range moves, so the zone can trade on
+        # a later touch.
+        if self.config.max_range_pos is not None:
+            pos = range_position(zone.direction, ohlc_df, float(bid), self.config.range_hours)
+            if pos is not None and pos > self.config.max_range_pos:
+                msg = (f"new setup skipped: {zone.direction} zone "
+                       f"{zone.bottom:.2f}-{zone.top:.2f}, price {float(bid):.2f} is "
+                       f"{pos * 100:.0f}% of the way to the wrong end of the last "
+                       f"{self.config.range_hours:g} h range (max "
+                       f"{self.config.max_range_pos * 100:.0f}%)")
+                if self._range_skip_logged.get(zone_id) != msg:
+                    self._range_skip_logged[zone_id] = msg
+                    logger.info(msg)
                 return False
 
         # 2. TP chain (PR #41): TP1 from L1 entry, TP2 from TP1, TP3
