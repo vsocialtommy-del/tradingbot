@@ -289,6 +289,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # 11 Dec 2026 (Tommy): TP closer by the live spread,
                           # buys and sells.
                           tp_live_spread=True,
+                          # 14 Dec 2026 (Tommy): skip zones with a stop under
+                          # 4 pts. 12-month backtest (£50): +£1,818 on 2,222
+                          # trades, worst drawdown -£1,257, every quarter up,
+                          # vs +£1,708 on 3,398, -£2,211.
+                          min_sl_points=4.0,
                           journal_since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                           journal_label="CLAUDE FTMO",
                           # 29 Nov 2026: phone notification on every closed trade,
