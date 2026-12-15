@@ -294,6 +294,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # trades, worst drawdown -£1,257, every quarter up,
                           # vs +£1,708 on 3,398, -£2,211.
                           min_sl_points=4.0,
+                          # 15 Dec 2026 (Tommy): M5 W / M zones need an M5
+                          # close beyond the wick of the bigger recent swing.
+                          # 12-month replay (£50): +£1,925, -£1,708 worst
+                          # drawdown vs +£1,735, -£1,728. TP unchanged.
+                          m5_clear_bos_frac=1.0,
                           journal_since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                           journal_label="CLAUDE FTMO",
                           # 29 Nov 2026: phone notification on every closed trade,

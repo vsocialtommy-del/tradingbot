@@ -100,6 +100,7 @@ from bot.execution.layer2_stop import (
     cancel_layer2_at_broker,
 )
 from bot.exits.m5_close_exit import run_m5_close_exit
+from bot.strategy.clear_bos import clear_bos_level, closed_beyond
 from bot.exits.runner_trail import RunnerTrailManager
 from bot.plan import DrawdownBreaker, PlanConfig
 from bot.exits.trailing_stop_manager import TrailingStopManager
@@ -388,6 +389,13 @@ class BotLoopConfig:
     slippage are a big share of the risk. 12-month backtest (£50): 2,222
     trades +£1,818, worst drawdown -£1,257, every quarter up, vs 3,398
     trades +£1,708, -£2,211. None = off. Claude FTMO (and its demo copy): 4."""
+    m5_clear_bos_frac: float | None = None
+    """Clear BOS for M5 W / M zones (15 Dec 2026, Tommy): the zone only
+    trades once an M5 candle has closed beyond the wick of the bigger recent
+    swing (first pullback of at least this many zone heights before the TP
+    point). TP unchanged. 12-month replay (£50, FTMO prices): +£1,925 on
+    1,015 trades, worst drawdown -£1,708, vs +£1,735 on 1,066, -£1,728.
+    None = off. Claude FTMO (and its demo copy): 1.0."""
     tp_live_spread: bool = False
     """Live-spread TP (11 Dec 2026, Tommy): move TP1 closer to the entry by
     the spread at the moment the trade is placed, on buys and sells, on top
@@ -604,6 +612,10 @@ class Bot:
         self._small_stop_zone_ids: set[UUID] = set()
         """Zones skipped for a stop under ``min_sl_points``: their entry and
         SL don't change, so they are never tried again (as backtested)."""
+        self._clear_bos: dict[UUID, tuple[float | None, pd.Timestamp | None]] = {}
+        """M5 zones waiting for a clear BOS: (level, last candle checked).
+        A level of None means the rule doesn't apply to that zone."""
+        self._clear_bos_ok: set[UUID] = set()
         self._h1_skip_logged: dict[UUID, str] = {}
         self._spread_skip_logged: dict[UUID, str] = {}
         self._last_bad_tick_log: datetime | None = None
@@ -645,6 +657,8 @@ class Bot:
                if self.config.min_reward_frac_m1 else "")
             + (", TP moved closer by the live spread" if self.config.tp_live_spread else "")
             + (f", SL at least {self.config.min_sl_points:g} pts" if self.config.min_sl_points else "")
+            + (f", M5 zones need a clear BOS ({self.config.m5_clear_bos_frac:g} zone heights)"
+               if self.config.m5_clear_bos_frac else "")
         )
         if self.config.plan is not None:
             pc = self.config.plan
@@ -2371,6 +2385,39 @@ class Bot:
                 f"({zone.status} → {new_status})"
             )
 
+    def _has_clear_bos(self, zone: ValidatedZone, df: pd.DataFrame, zone_id: UUID) -> bool:
+        """Clear BOS (15 Dec 2026, Tommy): an M5 W / M zone waits until an
+        M5 candle has closed beyond the wick of the bigger recent swing.
+        The zone stays queued and is checked again on each new candle."""
+        if zone_id in self._clear_bos_ok:
+            return True
+        if df is None or len(df) == 0:
+            return True
+        if zone_id not in self._clear_bos:
+            level = clear_bos_level(zone, df, self.config.m5_clear_bos_frac)
+            since = zone.broken_swing.time if level is not None else None
+            self._clear_bos[zone_id] = (level, since)
+            if level is not None:
+                logger.info(
+                    f"clear BOS: {zone.direction} zone {zone.bottom:.2f}-{zone.top:.2f} "
+                    f"needs an M5 close {'below' if zone.direction == 'SELL' else 'above'} "
+                    f"{level:.2f}"
+                )
+        level, since = self._clear_bos[zone_id]
+        if level is None:
+            self._clear_bos_ok.add(zone_id)
+            return True
+        if closed_beyond(zone, df, level, since):
+            self._clear_bos_ok.add(zone_id)
+            self._clear_bos.pop(zone_id, None)
+            logger.info(
+                f"clear BOS: {zone.direction} zone {zone.bottom:.2f}-{zone.top:.2f} "
+                f"M5 closed beyond {level:.2f}, zone can trade"
+            )
+            return True
+        self._clear_bos[zone_id] = (level, df.index[-1])
+        return False
+
     def _try_place_setup(
         self, zone: ValidatedZone, ohlc_df: pd.DataFrame, zone_id: UUID,
         *,
@@ -2423,6 +2470,9 @@ class Bot:
             )
             return False
         if zone_id in self._low_reward_zone_ids or zone_id in self._small_stop_zone_ids:
+            return False
+        if (timeframe == "M5" and self.config.m5_clear_bos_frac
+                and not self._has_clear_bos(zone, ohlc_df, zone_id)):
             return False
         fvg_levels = self._fvg_levels_for(zone)
         if (
