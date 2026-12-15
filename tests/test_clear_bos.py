@@ -127,3 +127,32 @@ def test_off_trades_m5_as_before(bot, mocker) -> None:  # noqa: F811
                               timeframe="M5") is True
     level.assert_not_called()
     assert place.called
+
+
+def test_tp_moves_to_the_clear_bos_line_when_on(bot, mocker) -> None:  # noqa: F811
+    b, _ = bot
+    _ready(b, mocker)
+    b.config = replace(b.config, m5_clear_bos_tp=True)
+    place = mocker.patch.object(b, "_place_xautism", return_value=True)
+    df = make_ohlc(n=30)
+    zone = make_zone_for_test(direction="BUY", top=1900.0, bottom=1895.0)
+    zone = replace(zone, broken_swing=SimpleNamespace(time=df.index[5], price=1903.3))
+    mocker.patch("bot.main.clear_bos_level", return_value=1910.0)
+    mocker.patch("bot.main.closed_beyond", return_value=True)
+    zid = uuid4()
+    assert b._try_place_setup(zone, df, zid, bid=1899.8, ask=1900.0, timeframe="M5") is True
+    assert b._clear_bos_level[zid] == 1910.0
+    assert place.call_args.kwargs["tp1_price"] == 1909.7   # 1910 less the 0.3 buffer
+
+
+def test_tp_stays_on_the_near_point_when_off(bot, mocker) -> None:  # noqa: F811
+    b, _ = bot
+    _ready(b, mocker)
+    place = mocker.patch.object(b, "_place_xautism", return_value=True)
+    df = make_ohlc(n=30)
+    zone = make_zone_for_test(direction="BUY", top=1900.0, bottom=1895.0)
+    zone = replace(zone, broken_swing=SimpleNamespace(time=df.index[5], price=1903.3))
+    mocker.patch("bot.main.clear_bos_level", return_value=1910.0)
+    mocker.patch("bot.main.closed_beyond", return_value=True)
+    assert b._try_place_setup(zone, df, uuid4(), bid=1899.8, ask=1900.0, timeframe="M5") is True
+    assert place.call_args.kwargs["tp1_price"] == 1903.0

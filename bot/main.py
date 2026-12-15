@@ -396,6 +396,11 @@ class BotLoopConfig:
     point). TP unchanged. 12-month replay (£50, FTMO prices): +£1,925 on
     1,015 trades, worst drawdown -£1,708, vs +£1,735 on 1,066, -£1,728.
     None = off. Claude FTMO (and its demo copy): 1.0."""
+    m5_clear_bos_tp: bool = False
+    """TP on the clear BOS (15 Dec 2026, Tommy, backtest): with
+    ``m5_clear_bos_frac`` on, an M5 W / M zone's TP1 goes on the clear BOS
+    line (the bigger swing's wick) instead of the near point, with the same
+    spread buffer. False = TP on the near point (as PR #159)."""
     tp_live_spread: bool = False
     """Live-spread TP (11 Dec 2026, Tommy): move TP1 closer to the entry by
     the spread at the moment the trade is placed, on buys and sells, on top
@@ -616,6 +621,8 @@ class Bot:
         """M5 zones waiting for a clear BOS: (level, last candle checked).
         A level of None means the rule doesn't apply to that zone."""
         self._clear_bos_ok: set[UUID] = set()
+        self._clear_bos_level: dict[UUID, float] = {}
+        """Each M5 zone's clear BOS line (for ``m5_clear_bos_tp``)."""
         self._h1_skip_logged: dict[UUID, str] = {}
         self._spread_skip_logged: dict[UUID, str] = {}
         self._last_bad_tick_log: datetime | None = None
@@ -2398,6 +2405,8 @@ class Bot:
             since = zone.broken_swing.time if level is not None else None
             self._clear_bos[zone_id] = (level, since)
             if level is not None:
+                self._clear_bos_level[zone_id] = level
+            if level is not None:
                 logger.info(
                     f"clear BOS: {zone.direction} zone {zone.bottom:.2f}-{zone.top:.2f} "
                     f"needs an M5 close {'below' if zone.direction == 'SELL' else 'above'} "
@@ -2643,6 +2652,15 @@ class Bot:
             levels = fvg_levels
         elif self.config.levels.enabled:
             levels = compute_levels(zone, ohlc_df, self.config.levels)
+            if (levels is not None and timeframe == "M5" and self.config.m5_clear_bos_tp
+                    and zone_id in self._clear_bos_level):
+                # TP on the clear BOS line (15 Dec 2026, Tommy).
+                lvl = self._clear_bos_level[zone_id]
+                buf = self.config.levels.tp_spread_buffer
+                buy = zone.direction == "BUY"
+                tp = round(lvl - buf if buy else lvl + buf, 2)
+                if (buy and tp > levels.entry) or (not buy and tp < levels.entry):
+                    levels = replace(levels, tp1=tp)
         if levels is not None:
             sl_price = levels.sl
             entry_price = levels.entry
