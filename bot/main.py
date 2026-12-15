@@ -396,6 +396,11 @@ class BotLoopConfig:
     point). TP unchanged. 12-month replay (£50, FTMO prices): +£1,925 on
     1,015 trades, worst drawdown -£1,708, vs +£1,735 on 1,066, -£1,728.
     None = off. Claude FTMO (and its demo copy): 1.0."""
+    m5_candle_exit: bool = False
+    """M5 candle exit (15 Dec 2026, Tommy): M5 W / M zones get NO stop at
+    the broker. The trade closes when an M5 candle opens and closes beyond
+    the zone's far edge. Lot size still from the planned 30% stop. Live
+    M5 trades 24 Nov - 15 Dec: +£100 vs +£53. False = normal broker stop."""
     tp_live_spread: bool = False
     """Live-spread TP (11 Dec 2026, Tommy): move TP1 closer to the entry by
     the spread at the moment the trade is placed, on buys and sells, on top
@@ -616,6 +621,8 @@ class Bot:
         """M5 zones waiting for a clear BOS: (level, last candle checked).
         A level of None means the rule doesn't apply to that zone."""
         self._clear_bos_ok: set[UUID] = set()
+        self._stopless_setups: set[str] = set()
+        self._last_candle_exit_bar: pd.Timestamp | None = None
         self._h1_skip_logged: dict[UUID, str] = {}
         self._spread_skip_logged: dict[UUID, str] = {}
         self._last_bad_tick_log: datetime | None = None
@@ -659,6 +666,8 @@ class Bot:
             + (f", SL at least {self.config.min_sl_points:g} pts" if self.config.min_sl_points else "")
             + (f", M5 zones need a clear BOS ({self.config.m5_clear_bos_frac:g} zone heights)"
                if self.config.m5_clear_bos_frac else "")
+            + (", M5 zones: no broker stop, exit on an M5 candle opening and closing past the zone"
+               if self.config.m5_candle_exit else "")
         )
         if self.config.plan is not None:
             pc = self.config.plan
@@ -942,6 +951,13 @@ class Bot:
                 self.runner_trail.check_live(bid, ask, self.config.xautism_entries)
             except Exception:
                 logger.exception("main loop: runner_trail.check_live failed")
+
+        # 3a2. M5 candle exit for stop-less M5 trades (15 Dec 2026).
+        if self.config.m5_candle_exit and self.config.plan is not None:
+            try:
+                self._run_m5_candle_exit_pass()
+            except Exception:
+                logger.exception("main loop: m5 candle exit pass raised")
 
         # 3b. M5 close exit (runs even while news / halt block new setups).
         if (
@@ -1634,6 +1650,7 @@ class Bot:
         better counts as 0."""
         sym = self.config.symbol
         total = 0.0
+        stopless_seen: set[str] = set()
         items = [(p, p.get("type"), p.get("volume")) for p in self.mt5.get_open_positions(sym)]
         items += [(o, o.get("type"), o.get("volume_current") or o.get("volume_initial"))
                   for o in self.mt5.get_pending_orders(sym)]
@@ -1644,7 +1661,14 @@ class Bot:
             if not vol or not entry:
                 continue
             if not sl:
-                total += self.config.risk.risk_per_trade   # no stop: assume a full loss
+                # No stop: assume a full loss, once per setup (15 Dec 2026:
+                # an M5 candle-exit trade's layers all have no stop).
+                m = re.search(r":s=([0-9a-f]{8})", str(row.get("comment") or ""))
+                if m is not None:
+                    if m.group(1) in stopless_seen:
+                        continue
+                    stopless_seen.add(m.group(1))
+                total += self.config.risk.risk_per_trade
                 continue
             if (direction == "BUY" and sl >= entry) or (direction == "SELL" and sl <= entry):
                 continue
@@ -1963,6 +1987,45 @@ class Bot:
                 mt5=self.mt5,
                 tracker=self.position_tracker,
             )
+
+    def _run_m5_candle_exit_pass(self) -> None:
+        """M5 candle exit (15 Dec 2026, Tommy): close a stop-less M5 trade
+        once an M5 candle (opened after the entry) opens and closes beyond
+        the far edge of its zone. Once per closed M5 bar."""
+        df5 = self._plan_m5_df
+        if df5 is None or len(df5) < 2:
+            return
+        bar_time = df5.index[-2]          # last row is the forming bar
+        if self._last_candle_exit_bar is not None and bar_time <= self._last_candle_exit_bar:
+            return
+        self._last_candle_exit_bar = bar_time
+        bar = df5.iloc[-2]
+        for setup in self._safe_get_active_setups():
+            if setup.status != "ACTIVE" or not self._is_stopless(setup):
+                continue
+            edge = float(setup.planned_layer1_price)
+            far = float(setup.planned_layer3_price)
+            run_m5_close_exit(
+                setup, bar, bar_time,
+                zone_top=max(edge, far), zone_bottom=min(edge, far),
+                mt5=self.mt5, tracker=self.position_tracker,
+                open_and_close=True, label="M5_CANDLE_EXIT",
+            )
+
+    def _is_stopless(self, setup: Any) -> bool:
+        """A setup placed with no broker stop (its trade rows' stop is 0).
+        Read from the trade rows so it survives a restart."""
+        key = str(setup.id)
+        if key in self._stopless_setups:
+            return True
+        try:
+            trades = self.position_tracker.get_trades_for_setup(setup.id)
+        except Exception:
+            return False
+        if any(t.sl_price is not None and float(t.sl_price) == 0.0 for t in trades):
+            self._stopless_setups.add(key)
+            return True
+        return False
 
     def _run_zone_death_pass(self) -> None:
         """PR #48: per-tick zone-visibility check for ACTIVE setups.
@@ -2936,8 +2999,12 @@ class Bot:
                 return False
             total_lots = lot_result.lot_size
         try:
+            stopless = (timeframe == "M5" and self.config.m5_candle_exit
+                        and self.config.plan is not None
+                        and getattr(zone, "broken_swing", None) is not None)
             result = place_xautism_orders(
                 zone, zone_id,
+                broker_sl=0.0 if stopless else None,
                 total_lots=total_lots,
                 layer2_lots=layer2_lots,
                 runner_keep_frac=xc.runner_keep_frac if xc.runner_enabled else None,
@@ -2960,6 +3027,10 @@ class Bot:
             self.daily_risk.invalidate()
             if timeframe and result.setup_id is not None:
                 self._setup_tf[str(result.setup_id)] = timeframe
+            if stopless and result.setup_id is not None:
+                self._stopless_setups.add(str(result.setup_id))
+                logger.info(f"M5 candle exit: setup {str(result.setup_id)[:8]} placed with no broker stop "
+                            f"(size from the {sl_price:.2f} planned stop)")
             if stack is not None:
                 self._stacked_outer_keys.add((
                     zone.direction,

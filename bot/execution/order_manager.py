@@ -313,12 +313,17 @@ def place_xautism_orders(
     stacked: StackedPlan | None = None,
     layer2_lots: float | None = None,
     runner_keep_frac: float | None = None,
+    broker_sl: float | None = None,
     mt5: MT5Connector,
     supabase: SupabaseLogger,
     tracker: PositionTracker,
     config: OrderManagerConfig | None = None,
 ) -> OrderPlacementResult:
     """XAUTISM entry model (Nov 2026, step 6).
+
+    ``broker_sl`` (15 Dec 2026, M5 candle exit): the stop actually sent to
+    the broker and stored on the trade rows (0.0 = no stop at the broker).
+    ``sl_price`` is still the planned stop the size and checks use.
 
     ``runner_keep_frac`` (75/25 runner, e.g. 0.25): that share of the
     whole position keeps running past TP1 with a trailing stop
@@ -397,7 +402,7 @@ def place_xautism_orders(
             symbol=cfg.symbol,
             direction=zone.direction,
             lot_size=l1_lots,
-            sl=sl_price,
+            sl=sl_price if broker_sl is None else broker_sl,
             # Broker-held TP, except in runner mode where the bot closes
             # layer 1 at TP1 (or trails it when it's the only layer in).
             tp=l1_broker_tp,
@@ -463,7 +468,7 @@ def place_xautism_orders(
                 if layer_1_filled_price is not None else None
             ),
             lot_size=Decimal(str(l1_lots)),
-            sl_price=Decimal(str(sl_price)),
+            sl_price=Decimal(str(sl_price if broker_sl is None else broker_sl)),
             tp_price=Decimal(str(tp1_price)),
             status="FILLED",
         ))
@@ -486,7 +491,7 @@ def place_xautism_orders(
                 mt5_ticket=None,
                 entry_price=None,
                 lot_size=Decimal(str(l2_main_lots)),
-                sl_price=Decimal(str(sl_price)),
+                sl_price=Decimal(str(sl_price if broker_sl is None else broker_sl)),
                 tp_price=Decimal(str(tp1_price)),
                 status="WAITING",
             ))
@@ -505,7 +510,7 @@ def place_xautism_orders(
                 mt5_ticket=None,
                 entry_price=None,
                 lot_size=Decimal(str(runner_lots)),
-                sl_price=Decimal(str(sl_price)),
+                sl_price=Decimal(str(sl_price if broker_sl is None else broker_sl)),
                 tp_price=None,
                 status="WAITING",
             ))

@@ -51,16 +51,29 @@ def run_m5_close_exit(
     zone_bottom: float,
     mt5: MT5Connector,
     tracker: PositionTracker,
+    open_and_close: bool = False,
+    label: str = "M5_CLOSE_EXIT",
 ) -> M5CloseExit | None:
-    """Apply the exit to one setup for one just-closed M5 bar."""
+    """Apply the exit to one setup for one just-closed M5 bar.
+
+    ``open_and_close`` (15 Dec 2026, M5 candle exit): the candle must open
+    AND close beyond the far edge, and must have opened after the trade
+    went in."""
     if setup.status != "ACTIVE":
         return None
     bar_close_time = pd.Timestamp(bar_open_time) + M5
     if setup.activated_at is not None and bar_close_time <= pd.Timestamp(setup.activated_at):
         return None  # candle closed before we were in
+    if (open_and_close and setup.activated_at is not None
+            and pd.Timestamp(bar_open_time) < pd.Timestamp(setup.activated_at)):
+        return None  # candle opened before we were in
 
     close = float(last_closed_bar["close"])
     if not closed_beyond_far_edge(setup.direction, close, zone_top, zone_bottom):
+        return None
+    if open_and_close and not closed_beyond_far_edge(
+        setup.direction, float(last_closed_bar["open"]), zone_top, zone_bottom,
+    ):
         return None
 
     closed = cancelled = 0
@@ -86,7 +99,7 @@ def run_m5_close_exit(
             cancelled += 1
 
     logger.info(
-        f"M5_CLOSE_EXIT: setup={setup.id} {setup.direction} candle closed "
+        f"{label}: setup={setup.id} {setup.direction} candle closed "
         f"{close:.2f} beyond zone {zone_bottom:.2f}-{zone_top:.2f}; "
         f"closed {closed}, cancelled {cancelled}"
     )
