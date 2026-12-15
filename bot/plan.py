@@ -79,6 +79,10 @@ class PlanConfig:
     profit_lock_keep: float = 0.5
     runner_frees_slot: bool = True
     m5_priority: bool = True
+    any_two: bool = False
+    """15 Dec 2026 (Tommy, backtest): any 2 trades open at once (M1 + M1,
+    M5 + M5, M1 + M5, buy and sell together), instead of only an M5 beside
+    an M1. The second trade still needs the daily-stop room check."""
     """19 Nov 2026: an M5 trade can open beside an open M1 trade (never two
     M5); an M1 trade only when nothing else is open (risk-free runners
     aside). An M1 zone that overlaps a fresh M5 zone is traded as the M5

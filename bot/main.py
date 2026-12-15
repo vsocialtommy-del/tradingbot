@@ -2117,7 +2117,10 @@ class Bot:
                     # An M5 trade can open beside an M1 trade (never two M5);
                     # an M1 trade only when nothing else is open.
                     tf_c = self._zone_timeframe(zid)
-                    ok = ("M5" not in busy_tfs) if tf_c == "M5" else not busy_tfs
+                    if plan.any_two:
+                        ok = len(busy_tfs) < 2
+                    else:
+                        ok = ("M5" not in busy_tfs) if tf_c == "M5" else not busy_tfs
                     if not ok:
                         remaining.append((zone, zid))
                         continue
