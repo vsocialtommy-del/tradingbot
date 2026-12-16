@@ -265,7 +265,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
             from bot.main import plan_risk
             from bot.plan import PlanConfig
             pc = PlanConfig(
-                m5_pipeline=replace(pipeline, zone_min_size_points=2.0, vertex_require_mw=True),
+                # 16 Dec 2026 (Tommy): its M5 zones must be at least 6 pts tall
+                # (was 2). 12-month backtest, FTMO prices, £50: M5 zones 57
+                # trades +£601, worst drawdown -£143 vs 113 trades +£277,
+                # -£689; positive in both halves of the year. M1 zones unchanged.
+                m5_pipeline=replace(pipeline, zone_min_size_points=6.0, vertex_require_mw=True),
                 m5_entries=replace(base.xautism_entries, m5_close_exit=False),
                 # 16 Dec 2026 (Tommy): FVG off, M / W zones only. Live FTMO
                 # FVG trades 24 Nov - 16 Dec: 4 trades, 4 losses, -£107.50.
