@@ -267,6 +267,10 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
             pc = PlanConfig(
                 m5_pipeline=replace(pipeline, zone_min_size_points=2.0, vertex_require_mw=True),
                 m5_entries=replace(base.xautism_entries, m5_close_exit=False),
+                # 16 Dec 2026 (Tommy): FVG off, M / W zones only. Live FTMO
+                # FVG trades 24 Nov - 16 Dec: 4 trades, 4 losses, -£107.50.
+                # The code stays; fvg_v=True brings it back.
+                fvg_v=False,
             )
             fixed = replace(cfg.risk, risk_pct=None, risk_per_trade=50.0,
                             count_first_layer_only_losses=False)
