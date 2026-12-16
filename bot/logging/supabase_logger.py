@@ -571,6 +571,13 @@ class SupabaseLogger:
         return [r["setup_key"] for r in (res.data or [])
                 if int((r.get("data") or {}).get("v") or 1) >= version]
 
+    def trade_reviews(self, bot: str) -> list[dict[str, Any]]:
+        """Tommy's dashboard trade reviews for this bot (SQL 020, 16 Dec 2026)."""
+        res = (self._client.table("trade_reviews")
+               .select("account,setup_key,verdict,reasons,note,updated_at")
+               .eq("bot", bot).execute())
+        return list(res.data or [])
+
     def find_setup_by_key(self, key: str, near: datetime | None = None) -> dict[str, Any] | None:
         """The setup whose id starts with ``key`` (the s=xxxxxxxx tag in the
         order comment). If several, the one created closest before ``near``."""

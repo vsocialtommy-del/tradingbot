@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { REASONS, type Review, type Verdict } from "@/lib/review";
+
 // ------------------------------------------------------------------ types
 
 type Zone = {
@@ -46,7 +48,7 @@ type Headline = { id: string; title: string; summary: string | null; time: strin
 type News = { calendar: CalEvent[]; calendarError: string | null; headlines: Headline[]; headlinesError: string | null };
 
 type DayTrade = {
-  key?: string; chart?: string | null;
+  key?: string; chart?: string | null; account?: number | null; review?: Review | null;
   direction: string; open: string; close: string; profit: number;
   layers: { volume: number; open: number | null; close: number | null; profit: number }[];
 };
@@ -321,7 +323,8 @@ export default function Dashboard() {
           label={(() => { const cb = bots.find((b) => b.bot === calOpen); return cb ? botName(cb) : undefined; })()}
           currency={bots.find((b) => b.bot === calOpen)?.status?.data?.account?.currency}
           today={bots.find((b) => b.bot === calOpen)?.status?.data?.today?.trading_day ?? londonDate()}
-          onClose={() => setCalOpen(null)} />
+          onClose={() => setCalOpen(null)}
+          canReview={!watch && calOpen === "M1" && !!bots.find((b) => b.bot === "M1")?.status?.data?.plan} />
       )}
 
       {confirm && (
@@ -814,9 +817,10 @@ function MiniCal({ bot, label, ym, month, today, currency, onOpen }: {
   );
 }
 
-function BigCal({ bot, label, start, months, load, api, currency, today, onClose }: {
+function BigCal({ bot, label, start, months, load, api, currency, today, onClose, canReview }: {
   bot: string; label?: string; start: string; months: Record<string, Month>; load: (b: string, ym: string) => Promise<void>;
   api: (u: string, i?: RequestInit) => Promise<any>; currency?: string; today: string; onClose: () => void;
+  canReview?: boolean;
 }) {
   const [ym, setYm] = useState(start);
   const [day, setDay] = useState<string | null>(null);
@@ -903,6 +907,7 @@ function BigCal({ bot, label, start, months, load, api, currency, today, onClose
                   ) : Date.now() - Date.parse(t.close) < 2 * 3600_000 ? (
                     <div className="meta" style={{ marginTop: 6 }}>Picture comes about 30 min after the trade closes</div>
                   ) : null}
+                  {canReview && t.chart && t.key ? <ReviewBox key={t.key} bot={bot} trade={t} api={api} /> : null}
                 </div>
               ))
             )}
@@ -916,6 +921,74 @@ function BigCal({ bot, label, start, months, load, api, currency, today, onClose
         )}
       </div>
     </>
+  );
+}
+
+// ------------------------------------------------------------------ trade review
+
+// 16 Dec 2026 (Tommy): under each Claude FTMO trade picture, would he have
+// taken it? Yes / No / Unknown (zone not visible in the picture), with quick
+// reasons for a No. Saved straight away; tap another answer to change it.
+function ReviewBox({ bot, trade, api }: {
+  bot: string; trade: DayTrade; api: (u: string, i?: RequestInit) => Promise<any>;
+}) {
+  const [saved, setSaved] = useState<Review | null>(trade.review ?? null);
+  const [verdict, setVerdict] = useState<Verdict | null>(trade.review?.verdict ?? null);
+  const [reasons, setReasons] = useState<string[]>(trade.review?.reasons ?? []);
+  const [note, setNote] = useState(trade.review?.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const save = async (v: Verdict, rs: string[] = [], n = "") => {
+    setBusy(true); setErr(null);
+    try {
+      const j = await api("/api/review", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bot, key: trade.key, account: trade.account ?? 0, verdict: v, reasons: rs, note: n }),
+      });
+      setSaved(j.review);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Couldn't save");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pick = (v: Verdict) => {
+    setVerdict(v);
+    if (v !== "no") { setReasons([]); setNote(""); void save(v); }
+  };
+  const toggle = (r: string) => setReasons((rs) => (rs.includes(r) ? rs.filter((x) => x !== r) : [...rs, r]));
+  const noDirty = verdict === "no" && (saved?.verdict !== "no"
+    || note.trim() !== (saved?.note ?? "") || reasons.join("|") !== (saved?.reasons ?? []).join("|"));
+
+  return (
+    <div className="review">
+      <div className="review-q">WOULD YOU TAKE IT?{saved && !noDirty ? <span className="review-ok"> · saved</span> : null}</div>
+      <div className="review-btns">
+        {(["yes", "no", "unknown"] as Verdict[]).map((v) => (
+          <button key={v} disabled={busy} className={`btn review-${v} ${verdict === v ? "on" : ""}`} onClick={() => pick(v)}>
+            {v === "unknown" ? "UNKNOWN" : v.toUpperCase()}
+          </button>
+        ))}
+      </div>
+      {verdict === "no" && (
+        <>
+          <div className="review-chips">
+            {REASONS.map((r) => (
+              <button key={r} className={`chip ${reasons.includes(r) ? "on" : ""}`} onClick={() => toggle(r)}>{r}</button>
+            ))}
+          </div>
+          <input className="review-note" placeholder="Note (optional)" maxLength={300} value={note}
+            onChange={(e) => setNote(e.target.value)} />
+          {noDirty && (
+            <button className="btn primary review-save" disabled={busy} onClick={() => void save("no", reasons, note.trim())}>
+              {busy ? "SAVING…" : "SAVE"}
+            </button>
+          )}
+        </>
+      )}
+      {err && <div className="meta neg" style={{ marginTop: 4 }}>{err}</div>}
+    </div>
   );
 }
 

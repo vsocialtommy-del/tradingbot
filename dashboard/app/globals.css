@@ -229,3 +229,20 @@ h3 { font-size: 10px; letter-spacing: 2px; color: var(--gold); margin: 14px 0 7p
 .bell { width: 40px; height: 40px; border-radius: 50%; border: 1px solid #444; background: transparent;
   font-size: 18px; margin-right: 8px; opacity: 0.7; }
 .bell.on { border-color: var(--gold); opacity: 1; }
+
+/* Trade review (16 Dec 2026) */
+.review { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.review-q { font-size: 10.5px; letter-spacing: 2px; color: var(--muted); margin-bottom: 6px; }
+.review-ok { color: var(--up); letter-spacing: 1px; }
+.review-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.review-btns .btn { padding: 8px 0; font-size: 11.5px; letter-spacing: 1.5px; }
+.review-btns .review-yes.on { background: var(--up); border-color: var(--up); color: #0b0b0b; }
+.review-btns .review-no.on { background: var(--down); border-color: var(--down); color: #fff; }
+.review-btns .review-unknown.on { background: var(--gold); border-color: var(--gold); color: #0b0b0b; }
+.review-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.review-chips .chip { font-size: 11px; padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.2);
+  background: none; color: var(--muted); }
+.review-chips .chip.on { border-color: var(--down); color: #ff9a9a; background: rgba(255, 80, 80, 0.1); }
+.review-note { width: 100%; margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.15); background: #0b0b0b; color: #fff; }
+.review-save { width: 100%; margin-top: 8px; padding: 8px 0; letter-spacing: 2px; font-size: 11.5px; }

@@ -18,6 +18,10 @@ switches itself off with one warning.
 laptop, ``logs/journal/<bot>/<account>/<day>/<key>.png`` + ``.json``, so
 Claude can read them through the linked folder (the Supabase keys stay in
 .env). Older pictures: ``python -m bot.journal.fetch``.
+
+16 Dec 2026 (Tommy): his dashboard trade reviews (would he have taken it:
+yes / no / unknown, reasons, note; SQL 020) are copied every 5 minutes to
+``logs/journal/<bot>/<account>/reviews.json`` for the same reason.
 """
 
 from __future__ import annotations
@@ -40,6 +44,8 @@ VERSION = 2
 """Picture version. Pictures saved with an older version are redrawn
 (v2, 27 Nov 2026: zone formed time fixed to real UTC)."""
 AFTER_CLOSE = timedelta(minutes=30)
+REVIEW_SECONDS = 300.0
+"""How often the dashboard trade reviews are copied to the laptop."""
 MAX_TRIES = 3
 # How much chart before the entry, at most (the zone may be older).
 LOOKBACK = {"M1": timedelta(hours=3), "M5": timedelta(hours=12)}
@@ -117,8 +123,49 @@ class TradeJournal:
         self._job: tuple[str, Future] | None = None
         self._off_until = 0.0
         self._warned = False
+        self._reviews_next = 0.0
+        self._reviews_warned = False
 
     # ---- called from the bot loop ----------------------------------------
+
+    def sync_reviews(self) -> int:
+        """Copy Tommy's dashboard trade reviews to
+        ``<local_dir>/<bot>/<account>/reviews.json`` (one file per account),
+        at most every 5 minutes. Returns how many reviews were written.
+        Never raises; until SQL 020 is run it warns once and retries every
+        30 minutes."""
+        if self.local_dir is None or time.monotonic() < self._reviews_next:
+            return 0
+        self._reviews_next = time.monotonic() + REVIEW_SECONDS
+        try:
+            rows = self._sb.trade_reviews(self.bot)
+        except Exception as exc:  # noqa: BLE001
+            if "trade_reviews" in str(exc).lower() or "does not exist" in str(exc).lower():
+                if not self._reviews_warned:
+                    logger.warning("journal: trade reviews not copied, run migrations/020_trade_reviews.sql "
+                                   "in Supabase to turn them on. Trading not affected.")
+                    self._reviews_warned = True
+                self._reviews_next = time.monotonic() + 1800
+            else:
+                logger.warning(f"journal: reading trade reviews failed ({exc}); trading not affected")
+            return 0
+        by_acct: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            by_acct.setdefault(str(r.get("account") or "acct"), []).append(r)
+        n = 0
+        for acct, lst in by_acct.items():
+            lst.sort(key=lambda r: str(r.get("setup_key")))
+            out = self.local_dir / self.bot / acct / "reviews.json"
+            text = json.dumps({r["setup_key"]: {k: r.get(k) for k in ("verdict", "reasons", "note", "updated_at")}
+                               for r in lst}, indent=1, default=str)
+            try:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                if not out.exists() or out.read_text(encoding="utf-8") != text:
+                    out.write_text(text, encoding="utf-8")
+                n += len(lst)
+            except OSError as exc:
+                logger.warning(f"journal: reviews.json not saved ({exc})")
+        return n
 
     def note_rows(self, rows: list[dict[str, Any]], account: int | None) -> None:
         """closed_trades rows from the dashboard sync (every position the bot
