@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { db, fail, isBot, needLogin, tradesQuery } from "@/lib/db";
+import type { Review } from "@/lib/review";
 
 export const dynamic = "force-dynamic";
 
@@ -36,13 +37,13 @@ export async function GET(req: NextRequest) {
   const data = (raw ?? []).filter((r) => lastDay.get(r.setup_key) === date);
 
   const trades = new Map<string, {
-    key: string; chart: string | null;
+    key: string; chart: string | null; account: number | null; review: Review | null;
     direction: string; open: string; close: string; profit: number;
     layers: { volume: number; open: number | null; close: number | null; profit: number }[];
   }>();
   for (const r of (data ?? []) as Row[]) {
     const t = trades.get(r.setup_key) ?? {
-      key: r.setup_key, chart: null,
+      key: r.setup_key, chart: null, account: null, review: null,
       direction: r.direction, open: r.open_time, close: r.close_time, profit: 0, layers: [],
     };
     if (r.open_time < t.open) t.open = r.open_time;
@@ -59,13 +60,26 @@ export async function GET(req: NextRequest) {
   // Trade photo journal (SQL 018): a link to each trade's picture, valid
   // for an hour. Nothing breaks if the table or bucket isn't there yet.
   if (trades.size) {
-    const { data: charts } = await sb.from("trade_charts").select("setup_key, path")
+    const { data: charts } = await sb.from("trade_charts").select("setup_key, path, account")
       .eq("bot", bot).in("setup_key", [...trades.keys()]);
-    for (const c of (charts ?? []) as { setup_key: string; path: string }[]) {
+    for (const c of (charts ?? []) as { setup_key: string; path: string; account: number }[]) {
       const t = trades.get(c.setup_key);
       if (!t || t.chart) continue;
       const { data: signed } = await sb.storage.from("trade-charts").createSignedUrl(c.path, 3600);
-      if (signed?.signedUrl) t.chart = signed.signedUrl;
+      if (signed?.signedUrl) { t.chart = signed.signedUrl; t.account = Number(c.account); }
+    }
+    // Trade review (16 Dec 2026, SQL 020), Claude FTMO only. Nothing breaks
+    // if the table isn't there yet.
+    if (bot === "M1") {
+      const { data: reviews } = await sb.from("trade_reviews")
+        .select("setup_key, account, verdict, reasons, note, updated_at")
+        .eq("bot", bot).in("setup_key", [...trades.keys()]);
+      for (const r of (reviews ?? []) as (Review & { setup_key: string; account: number })[]) {
+        const t = trades.get(r.setup_key);
+        if (t && (t.account === null || t.account === Number(r.account))) {
+          t.review = { verdict: r.verdict, reasons: r.reasons ?? [], note: r.note ?? "", updated_at: r.updated_at };
+        }
+      }
     }
   }
   const list = [...trades.values()]

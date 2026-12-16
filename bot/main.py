@@ -3333,6 +3333,7 @@ class Bot:
                     now, lambda tf, n: self.mt5.get_ohlc(self.config.symbol, tf, n),
                     getattr(self.daily_risk, "offset", None),
                 )
+                self.journal.sync_reviews()
         except Exception:
             logger.exception("dashboard pass failed (trading not affected)")
 
