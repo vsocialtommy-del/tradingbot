@@ -279,6 +279,12 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                 # 12-month estimate (FTMO prices): +£4,051 vs +£2,754 with both
                 # at £50, worst drawdown about -£944 vs -£924.
                 m5_risk_mult=2.0,
+                # 17 Dec 2026 (Tommy): gentler drawdown breaker, half risk once
+                # £600 below the peak (was half at £400, quarter at £600).
+                # 12-month estimate (M1 £50 + M5 £100): +£3,298 vs +£2,497,
+                # worst drawdown -£802 vs -£687, closest to FTMO's max loss
+                # £201 vs £329 away.
+                drawdown_steps=((600.0, 0.5),),
             )
             fixed = replace(cfg.risk, risk_pct=None, risk_per_trade=50.0,
                             count_first_layer_only_losses=False)
