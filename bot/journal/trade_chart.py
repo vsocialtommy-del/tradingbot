@@ -381,3 +381,115 @@ def render(t: ChartTrade, candles: pd.DataFrame, h1_ema: pd.Series | None = None
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=BG)
     return buf.getvalue()
+
+
+def render_blind(t: ChartTrade, candles: pd.DataFrame, h1_ema: pd.Series | None = None) -> bytes:
+    """PNG for blind grading (17 Dec 2026, Tommy): the same chart cut at the
+    entry, so the result can't be seen. Zone, entry, SL and TP1 lines, the
+    line chart and the H1 50 EMA; no exits, no P&L, no layer table.
+    ``candles``: the trade timeframe's OHLC (UTC index) up to the entry."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Rectangle
+
+    c = candles.sort_index()
+    c = c[c.index < pd.Timestamp(t.opened)]
+    n = len(c)
+    if n < 5:
+        raise ValueError(f"only {n} candles before the entry")
+    idx = c.index
+    room = max(6, n // 8)               # empty space after the entry
+
+    def x_of(ts: Any) -> float:
+        ts = pd.Timestamp(ts)
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("UTC")
+        i = int(idx.searchsorted(ts, side="right")) - 1
+        if i < 0:
+            return -0.5
+        step = (idx[1] - idx[0]) if n > 1 else pd.Timedelta(minutes=1)
+        return i + min(max((ts - idx[i]) / step, 0.0), 1.0) - 0.5
+
+    buy = t.direction == "BUY"
+    side = UP if buy else DOWN
+    fig = Figure(figsize=(9, 9.5), dpi=120, facecolor=BG)
+    FigureCanvasAgg(fig)
+    gs = fig.add_gridspec(3, 1, height_ratios=[0.8, 5.2, 2.0], hspace=0.12,
+                          left=0.085, right=0.84, top=0.985, bottom=0.03)
+    head, ax, lx = fig.add_subplot(gs[0]), fig.add_subplot(gs[1]), None
+    lx = fig.add_subplot(gs[2], sharex=ax)
+    head.axis("off")
+    head.set_facecolor(BG)
+    o = _uk(t.opened)
+    head.text(0.0, 0.95, f"{t.direction}  ·  {t.tf} ZONE  ·  GRADE IT", color=side, fontsize=17,
+              fontweight="bold", va="top", transform=head.transAxes)
+    bits = [f"{o:%a %d %b %Y}  ·  entry {o:%H:%M} UK"]
+    if t.zone_top is not None and t.zone_bottom is not None:
+        bits.append(f"zone {t.zone_bottom:.2f}-{t.zone_top:.2f} ({t.zone_top - t.zone_bottom:.1f} pts)")
+    head.text(0.0, 0.35, "  ·  ".join(bits), color=WHITE, fontsize=10, va="top", transform=head.transAxes)
+
+    for a in (ax, lx):
+        a.set_facecolor(PANEL)
+        a.tick_params(colors=MUTED, labelsize=8)
+        for s in a.spines.values():
+            s.set_color(GRID)
+        a.grid(True, color=GRID, linewidth=0.5)
+    xs = np.arange(n)
+    o_, h_, l_, c_ = (c[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    upm = c_ >= o_
+    ax.vlines(xs, l_, h_, color=np.where(upm, "#d9d9d9", "#8a8a8a"), linewidth=0.8, zorder=2)
+    w = 0.62
+    for i in range(n):
+        lo, hi = min(o_[i], c_[i]), max(o_[i], c_[i])
+        ax.add_patch(Rectangle((i - w / 2, lo), w, max(hi - lo, 1e-3),
+                               facecolor="#f2f2f2" if upm[i] else "#1b1b1e",
+                               edgecolor="#d9d9d9" if upm[i] else "#8a8a8a", linewidth=0.6, zorder=3))
+    end = n - 0.5 + room
+    if t.zone_top is not None and t.zone_bottom is not None:
+        zx = max(x_of(t.zone_formed) if t.zone_formed is not None else -0.5, -0.5)
+        for a in (ax, lx):
+            a.add_patch(Rectangle((zx, t.zone_bottom), end - zx, t.zone_top - t.zone_bottom,
+                                  facecolor=side, alpha=0.16, edgecolor=side, linewidth=1.0, zorder=1))
+    if h1_ema is not None and len(h1_ema):
+        e = h1_ema[(h1_ema.index >= idx[0] - pd.Timedelta(hours=1)) & (h1_ema.index <= idx[-1])]
+        if len(e):
+            ax.step([x_of(ts) for ts in e.index] + [n - 0.5], list(e.to_numpy(float)) + [float(e.iloc[-1])],
+                    where="post", color=BLUE, linewidth=1.3, alpha=0.9, zorder=4)
+    levels = [(y, col, lab, ls) for y, col, lab, ls in (
+        (t.sl, DOWN, "SL", "--"), (t.tp1, UP, "BOS / TP1", "--"), (t.entry, GOLD, "ENTRY", ":"))
+        if y is not None]
+    for y, col, _, ls in levels:
+        for a in (ax, lx):
+            a.axhline(y, color=col, linestyle=ls, linewidth=1.1, alpha=0.95, zorder=4)
+    ax.axvline(n - 0.5, color=GOLD, linewidth=1.0, alpha=0.6, zorder=4)
+    ax.text(n - 0.4, 0.98, " entry", color=GOLD, fontsize=8, va="top",
+            transform=ax.get_xaxis_transform())
+    lows = [float(np.nanmin(l_))] + [v for v in (t.sl, t.tp1, t.zone_bottom) if v is not None]
+    highs = [float(np.nanmax(h_))] + [v for v in (t.sl, t.tp1, t.zone_top) if v is not None]
+    lo, hi = min(lows), max(highs)
+    pad = (hi - lo) * 0.06 or 1.0
+    ax.set_ylim(lo - pad, hi + pad)
+    gap = (hi - lo + 2 * pad) * 0.035
+    placed: list[float] = []
+    for y, col, lab, _ in sorted(levels, key=lambda v: v[0]):
+        ty = y if not placed else max(y, placed[-1] + gap)
+        placed.append(ty)
+        ax.annotate(f" {lab} {y:.2f}", (end, y), xytext=(end, ty), textcoords="data",
+                    color=col, fontsize=8, va="center", fontweight="bold", annotation_clip=False)
+    ax.set_xlim(-1, end)
+    ax.text(0.01, 0.985, f"{t.tf} candles up to the entry", color=MUTED, fontsize=8, va="top",
+            transform=ax.transAxes)
+    ax.tick_params(labelbottom=False)
+    lx.plot(xs, c_, color=GOLD, linewidth=1.3, zorder=3)
+    llo = min([float(np.nanmin(c_))] + [v for v in (t.zone_bottom,) if v is not None])
+    lhi = max([float(np.nanmax(c_))] + [v for v in (t.zone_top,) if v is not None])
+    lpad = (lhi - llo) * 0.08 or 1.0
+    lx.set_ylim(llo - lpad, lhi + lpad)
+    lx.text(0.01, 0.96, "line chart (closes): the M / W shape", color=MUTED, fontsize=8,
+            va="top", transform=lx.transAxes)
+    ticks = np.linspace(0, n - 1, num=min(7, n)).round().astype(int)
+    lx.set_xticks(ticks)
+    lx.set_xticklabels([f"{_uk(idx[i]):%H:%M}" for i in ticks])
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", facecolor=BG)
+    return buf.getvalue()

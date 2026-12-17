@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { REASONS, type Review, type Verdict } from "@/lib/review";
+import { GRADE_LABEL, GRADES, type Grade } from "@/lib/grade";
 
 // ------------------------------------------------------------------ types
 
@@ -137,6 +138,7 @@ export default function Dashboard() {
   const [netErr, setNetErr] = useState(false);
   const [open, setOpen] = useState<"M5" | "M1" | null>(null);
   const [calOpen, setCalOpen] = useState<"M5" | "M1" | null>(null);
+  const [grading, setGrading] = useState(false);
   const [months, setMonths] = useState<Record<string, Month>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [news, setNews] = useState<News | null>(null);
@@ -309,6 +311,10 @@ export default function Dashboard() {
         ))}
       </div>
 
+      {!watch && bots.find((b) => b.bot === "M1")?.status?.data?.plan ? (
+        <button className="btn grade-open" onClick={() => setGrading(true)}>GRADE ZONES (BLIND)</button>
+      ) : null}
+
       <UsdNews news={news} now={serverNow} />
 
       {openBot && !watch && (
@@ -326,6 +332,8 @@ export default function Dashboard() {
           onClose={() => setCalOpen(null)}
           canReview={!watch && calOpen === "M1" && !!bots.find((b) => b.bot === "M1")?.status?.data?.plan} />
       )}
+
+      {grading && <GradeScreen api={api} onClose={() => setGrading(false)} />}
 
       {confirm && (
         <>
@@ -989,6 +997,77 @@ function ReviewBox({ bot, trade, api }: {
       )}
       {err && <div className="meta neg" style={{ marginTop: 4 }}>{err}</div>}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ blind zone grading
+
+// 17 Dec 2026 (Tommy): grade Claude FTMO's zones from pictures cut at the
+// entry, so the result can't be seen. Strong / Weak / Wouldn't take / Can't
+// see. One picture at a time, in random order; saved straight away.
+function GradeScreen({ api, onClose }: { api: (u: string, i?: RequestInit) => Promise<any>; onClose: () => void }) {
+  const [cur, setCur] = useState<{ key: string; account: number; url: string | null } | null>(null);
+  const [counts, setCounts] = useState<{ graded: number; total: number } | null>(null);
+  const [skip, setSkip] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [last, setLast] = useState<string | null>(null);
+
+  const load = useCallback(async (sk: string[]) => {
+    setBusy(true); setErr(null);
+    try {
+      const j = await api(`/api/grade?skip=${sk.join(",")}`);
+      setCounts({ graded: j.graded, total: j.total });
+      setCur(j.next);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Couldn't load");
+    } finally {
+      setBusy(false);
+    }
+  }, [api]);
+  useEffect(() => { void load([]); }, [load]);
+
+  const grade = async (g: Grade) => {
+    if (!cur) return;
+    setBusy(true); setErr(null);
+    try {
+      await api("/api/grade", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: cur.key, account: cur.account, grade: g }) });
+      setLast(GRADE_LABEL[g]);
+      await load(skip);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Couldn't save");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="ov" onClick={onClose} />
+      <div className="pop fit grade-pop">
+        <button className="x" onClick={onClose} aria-label="Close">✕</button>
+        <div className="name" style={{ fontSize: 16, marginBottom: 4 }}>GRADE THE ZONE</div>
+        <div className="meta" style={{ marginBottom: 8 }}>
+          Chart stops at the entry, so you can&apos;t see the result.
+          {counts ? ` ${counts.graded} of ${counts.total} graded.` : ""}{last ? ` Saved: ${last}.` : ""}
+        </div>
+        {err && <div className="meta neg" style={{ marginBottom: 8 }}>{err}</div>}
+        {!cur ? (
+          <div className="box">{busy ? "Loading…" : counts ? "All graded. New trades appear about 30 min after they close." : ""}</div>
+        ) : (
+          <>
+            {cur.url ? <img className="grade-pic" src={cur.url} alt="Zone at the entry" /> : <div className="box">Picture not found</div>}
+            <div className="grade-btns">
+              {GRADES.map((g) => (
+                <button key={g} disabled={busy} className={`btn grade-${g}`} onClick={() => void grade(g)}>{GRADE_LABEL[g]}</button>
+              ))}
+            </div>
+            <button className="btn grade-skip" disabled={busy}
+              onClick={() => { const s2 = [...skip, cur.key]; setSkip(s2); void load(s2); }}>SKIP FOR NOW</button>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
