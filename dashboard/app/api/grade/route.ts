@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
   }, { headers: { "Cache-Control": "no-store" } });
 }
 
-// POST { key, account, grade: "strong"|"weak"|"no"|"cant_see", note? }
+// POST { key, account, grade: "strong"|"ok"|"weak"|"no"|"cant_see", note? }
 export async function POST(req: NextRequest) {
   const denied = await needFull();
   if (denied) return denied;
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
   if (!/^[0-9a-f]{8}$/.test(key)) return fail("Unknown trade");
   const account = Number(body.account ?? 0);
   if (!Number.isInteger(account) || account < 0) return fail("Unknown account");
-  if (!(GRADES as readonly string[]).includes(body.grade)) return fail("Grade must be strong, weak, no or cant_see");
+  if (!(GRADES as readonly string[]).includes(body.grade)) return fail("Grade must be strong, ok, weak, no or cant_see");
   const sb = db("M1");
   if (!sb) return fail("M1 bot isn't set up in Vercel yet", 500);
   const row = { bot: "M1", account, setup_key: key, grade: body.grade,
@@ -59,6 +59,8 @@ export async function POST(req: NextRequest) {
   const { error } = await sb.from("zone_grades").upsert([row], { onConflict: "bot,account,setup_key" });
   if (error) {
     const missing = /zone_grades|does not exist|schema cache/i.test(error.message);
+    if (/grade_check|check constraint/i.test(error.message))
+      return fail("Run migrations/022_zone_grades_ok.sql in the M1 Supabase project first", 500);
     return fail(missing ? "Run migrations/021_zone_grades.sql in the M1 Supabase project first"
       : `Couldn't save: ${error.message}`, 500);
   }
