@@ -321,6 +321,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # entry instead of the BOS. 12-month replay, M5 only,
                           # £100, FTMO prices: +£2,594 vs +£768.
                           m5_tp_r=2.0,
+                          # 17 Dec 2026 (Tommy): M1 zones' SL a whole zone
+                          # height past the far edge (was 30%). Same M1 trades
+                          # re-priced on FTMO, £50: 65.1% win vs 57.4%, +£934 vs
+                          # +£907, worst day -£180 vs -£234.
+                          m1_sl_zone_pct=1.0,
                           journal_since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                           journal_label="CLAUDE FTMO",
                           # 29 Nov 2026: phone notification on every closed trade,

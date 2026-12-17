@@ -396,6 +396,13 @@ class BotLoopConfig:
     point). TP unchanged. 12-month replay (£50, FTMO prices): +£1,925 on
     1,015 trades, worst drawdown -£1,708, vs +£1,735 on 1,066, -£1,728.
     None = off. Claude FTMO (and its demo copy): 1.0."""
+    m1_sl_zone_pct: float | None = None
+    """M1 W / M zones' SL this share of the zone past the far edge (17 Dec
+    2026, Tommy: 1.0 = a whole zone height) instead of ``levels.sl_zone_pct``
+    (30%, pushed past a nearby swing). Exactly that far, no swing push. The
+    minimum stop and minimum reward checks still use the normal SL, so the
+    same zones trade; only the stop (and so the lot size) changes.
+    None = off."""
     m5_tp_r: float | None = None
     """M5 W / M zones' TP1 at this many times the SL distance from the entry
     (17 Dec 2026, Tommy), instead of the BOS level. The minimum reward
@@ -667,6 +674,8 @@ class Bot:
             + (f", M1 zones' TP at least {self.config.min_reward_frac_m1:g} x the SL distance"
                if self.config.min_reward_frac_m1 else "")
             + (f", M5 zones' TP at {self.config.m5_tp_r:g}R" if self.config.m5_tp_r else "")
+            + (f", M1 zones' SL {self.config.m1_sl_zone_pct:.0%} of the zone past it"
+               if self.config.m1_sl_zone_pct is not None else "")
             + (", TP moved closer by the live spread" if self.config.tp_live_spread else "")
             + (f", SL at least {self.config.min_sl_points:g} pts" if self.config.min_sl_points else "")
             + (f", M5 zones need a clear BOS ({self.config.m5_clear_bos_frac:g} zone heights)"
@@ -2436,6 +2445,19 @@ class Bot:
         self._clear_bos[zone_id] = (level, df.index[-1])
         return False
 
+    def _m1_wide_levels(self, zone: ValidatedZone, df: pd.DataFrame,
+                        timeframe: str | None) -> TradeLevels | None:
+        """Levels with the M1 SL ``m1_sl_zone_pct`` past the zone, or None
+        when that's off / not an M1 zone."""
+        pct = self.config.m1_sl_zone_pct
+        if pct is None or not self.config.levels.enabled:
+            return None
+        if (timeframe or self.config.ohlc_timeframe) != "M1":
+            return None
+        # Exactly ``pct`` past the zone (no swing push), as backtested.
+        return compute_levels(zone, df, replace(self.config.levels, sl_zone_pct=pct,
+                                                swing_adjust=False))
+
     def _try_place_setup(
         self, zone: ValidatedZone, ohlc_df: pd.DataFrame, zone_id: UUID,
         *,
@@ -2661,6 +2683,18 @@ class Bot:
             levels = fvg_levels
         elif self.config.levels.enabled:
             levels = compute_levels(zone, ohlc_df, self.config.levels)
+        # The normal (30%) SL: the minimum stop / reward checks use it even
+        # when M1 zones take a wider stop (m1_sl_zone_pct).
+        check_sl: float | None = None
+        if levels is not None and fvg_levels is None:
+            wide = self._m1_wide_levels(zone, ohlc_df, timeframe)
+            if wide is not None:
+                check_sl = levels.sl
+                logger.info(
+                    f"M1 SL at {self.config.m1_sl_zone_pct:.0%} of the zone: "
+                    f"{levels.sl:.2f} -> {wide.sl:.2f}"
+                )
+                levels = wide
         if levels is not None:
             sl_price = levels.sl
             entry_price = levels.entry
@@ -2681,6 +2715,7 @@ class Bot:
             stack = stacked_plan(zone, self._stack_candidates, self.config.stacked)
             if stack is not None:
                 sl_price = stack.sl
+                check_sl = None
                 logger.info(
                     f"stacked: {zone.direction} {zone.bottom:.2f}-{zone.top:.2f} "
                     f"+ {stack.outer_timeframe} zone "
@@ -2705,7 +2740,7 @@ class Bot:
         # under 4 pts won 39% on FTMO (-£91); a year's backtest kept the
         # profit and cut the worst drawdown from -£2,211 to -£1,257.
         if self.config.min_sl_points:
-            sl_pts = abs(float(entry_price) - float(sl_price))
+            sl_pts = abs(float(entry_price) - float(sl_price if check_sl is None else check_sl))
             if sl_pts < self.config.min_sl_points:
                 self._small_stop_zone_ids.add(zone_id)
                 logger.info(
@@ -2749,7 +2784,8 @@ class Bot:
                 if (timeframe or self.config.ohlc_timeframe) == "M1"
                 else self.config.min_reward_frac)
         if frac and fvg_levels is None:
-            reward, risk_pts = abs(tp1_price - entry_price), abs(entry_price - sl_price)
+            reward = abs(tp1_price - entry_price)
+            risk_pts = abs(entry_price - (sl_price if check_sl is None else check_sl))
             if reward < frac * risk_pts:
                 self._low_reward_zone_ids.add(zone_id)
                 logger.info(
@@ -3144,7 +3180,9 @@ class Bot:
             sl = tp1 = None
             if zdf is not None and len(zdf):
                 try:
-                    lv = self._fvg_levels_for(zone) or compute_levels(zone, zdf, self.config.levels)
+                    lv = self._fvg_levels_for(zone) or (
+                        self._m1_wide_levels(zone, zdf, self._zone_timeframe(_zid))
+                        or compute_levels(zone, zdf, self.config.levels))
                     entry, sl, tp1 = lv.entry, lv.sl, lv.tp1
                 except Exception:
                     pass
