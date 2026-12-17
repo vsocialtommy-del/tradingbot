@@ -100,7 +100,9 @@ def _sells(cfg):
 
 
 def test_the_m_is_found() -> None:
-    cfg = build_profile("m1", plan=True)[1]
+    # Plain M1 bot rules: Claude FTMO's M1 zones need 4+ pts since 17 Dec
+    # 2026 and this zone is 2.9 pts; the M rule under test is the same.
+    cfg = build_profile("m1")[1]
     (z,) = _sells(cfg)
     assert (z.bottom, z.top) == (3672.73, 3675.67)        # the vertex, wick to wick
     assert z.broken_swing.price == 3671.05                 # the swing the leg in came from
@@ -110,7 +112,9 @@ def test_the_m_is_found() -> None:
 
 def test_old_m_rule_missed_it_and_the_real_swing_option() -> None:
     from dataclasses import replace
-    cfg = build_profile("m1", plan=True)[1]
+    # Plain M1 bot rules: Claude FTMO's M1 zones need 4+ pts since 17 Dec
+    # 2026 and this zone is 2.9 pts; the M rule under test is the same.
+    cfg = build_profile("m1")[1]
     assert _sells(replace(cfg, vertex_mw_leg_in_end_counts=False)) == []
     (z,) = _sells(replace(cfg, vertex_foot_zigzag_frac=1.0))
     assert z.broken_swing.price == 3670.11                 # the 'real swing' (off by default)

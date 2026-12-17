@@ -144,7 +144,8 @@ class TestMainEntry:
         assert dot.call_args.kwargs == {"override": True}
         kw = bot_cls.call_args.kwargs
         assert kw["config"].ohlc_timeframe == "M1"
-        assert kw["strategy_pipeline_config"].zone_min_size_points == 1.0
+        # Claude FTMO's M1 zones: at least 4 pts (17 Dec 2026).
+        assert kw["strategy_pipeline_config"].zone_min_size_points == 4.0
 
     def test_m1_without_env_file_stops_with_a_clear_message(
         self, mocker: MockerFixture, tmp_path, monkeypatch,
