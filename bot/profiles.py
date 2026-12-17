@@ -321,11 +321,9 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # entry instead of the BOS. 12-month replay, M5 only,
                           # £100, FTMO prices: +£2,594 vs +£768.
                           m5_tp_r=2.0,
-                          # 17 Dec 2026 (Tommy): M1 zones' SL a whole zone
-                          # height past the far edge (was 30%). Same M1 trades
-                          # re-priced on FTMO, £50: 65.1% win vs 57.4%, +£934 vs
-                          # +£907, worst day -£180 vs -£234.
-                          m1_sl_zone_pct=1.0,
+                          # 17 Dec 2026: M1 SL at a whole zone height (PR #168)
+                          # taken back out the same evening: on FTMO's own
+                          # candles it lost more (M1 -£1,253 vs -£409 at 30%).
                           journal_since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                           journal_label="CLAUDE FTMO",
                           # 29 Nov 2026: phone notification on every closed trade,
@@ -338,5 +336,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # -£279 (US data / New York open, stops slipping to
                           # -£57 average). Open trades keep running.
                           no_new_trades_uk=(("13:00", "15:00"),))
+            # 17 Dec 2026 (Tommy): Claude FTMO's M1 zones at least 4 pts tall
+            # (was 1). 12-month test on FTMO's own candles (M5 £100, M1 £50):
+            # small M1 zones lose; M1 zones 4+ pts 354 trades +£367 (4 of 5
+            # quarters up) vs all M1 681 trades -£755; account +£3,503 vs
+            # +£1,594, worst drawdown -£658 vs -£1,106.
+            m1_pipeline = replace(m1_pipeline, zone_min_size_points=4.0)
         return cfg, m1_pipeline
     raise ValueError(f"unknown bot {name!r} (expected one of {sorted(ENV_FILES)})")

@@ -19,10 +19,14 @@ def _bot(pct, tf="M1"):
     return b
 
 
-def test_claude_ftmo_and_demo_use_100pct_on_m1():
+def test_claude_ftmo_and_demo_back_on_the_normal_m1_sl_with_4pt_zones():
+    # 17 Dec 2026 evening: the 100% M1 SL came back out; M1 zones 4+ pts.
     for name in ("m1", "m5"):
-        cfg, _ = build_profile(name, plan=True)
-        assert cfg.m1_sl_zone_pct == 1.0
+        cfg, pipe = build_profile(name, plan=True)
+        assert cfg.m1_sl_zone_pct is None
+        assert pipe.zone_min_size_points == 4.0
+        assert cfg.plan.m5_pipeline.zone_min_size_points == 6.0
+    assert build_profile("m1")[1].zone_min_size_points == 1.0   # the plain M1 bot unchanged
     assert BotLoopConfig().m1_sl_zone_pct is None
 
 
