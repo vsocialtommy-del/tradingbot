@@ -650,6 +650,8 @@ class Bot:
             f"{rc.risk_pct * 100:.0f}% of balance per trade"
             if rc.risk_pct is not None else f"£{rc.risk_per_trade:.0f} per trade"
         )
+        if self.config.plan is not None and self.config.plan.m5_risk_mult != 1.0:
+            risk_txt += f" (M5 trades x{self.config.plan.m5_risk_mult:g})"
         logger.info(
             f"{self.config.bot_name} bot settings: {risk_txt}, max "
             f"{rc.max_losses_per_day} losses a day, runner "
@@ -1612,7 +1614,7 @@ class Bot:
                 return lv[key]
         return None
 
-    def _plan_room_ok(self) -> bool:
+    def _plan_room_ok(self, timeframe: str | None = None) -> bool:
         """Claude's plan, a second trade beside an open one: the day's
         realised P&L, plus every open position and waiting order going to
         its stop, minus the new trade's risk, must stay inside the
@@ -1620,7 +1622,7 @@ class Bot:
         plan = self.config.plan
         if plan is None:
             return True
-        risk = self._risk_now()
+        risk = self._risk_for(timeframe)
         try:
             v = self.daily_risk.check(datetime.now(timezone.utc), risk)
             realised = float(v.daily.realised) if v.daily is not None else 0.0
@@ -2131,7 +2133,13 @@ class Bot:
                     if not ok:
                         remaining.append((zone, zid))
                         continue
-                    if busy_tfs and not self._plan_room_ok():
+                    if (tf_c == "M5" and plan.m5_risk_mult > 1.0
+                            and self.daily_risk.check(datetime.now(timezone.utc),
+                                                      self._risk_for("M5")).blocked):
+                        # The bigger M5 risk must still fit inside the dead stop.
+                        remaining.append((zone, zid))
+                        continue
+                    if busy_tfs and not self._plan_room_ok(tf_c):
                         remaining.append((zone, zid))
                         continue
                     exp_ok = True
@@ -2905,6 +2913,15 @@ class Bot:
                 cfg = replace(cfg, risk_per_trade=cfg.risk_per_trade * mult)
         return cfg
 
+    def _risk_for(self, timeframe: str | None) -> RiskConfig:
+        """``_risk_now`` for a trade on this timeframe: Claude's plan M5
+        trades risk ``plan.m5_risk_mult`` times the £ per trade."""
+        cfg = self._risk_now()
+        plan = self.config.plan
+        if plan is not None and timeframe == "M5" and plan.m5_risk_mult != 1.0:
+            cfg = replace(cfg, risk_per_trade=cfg.risk_per_trade * plan.m5_risk_mult)
+        return cfg
+
     def _place_xautism(
         self, zone: ValidatedZone, zone_id: UUID, *,
         entry_price: float, sl_price: float, tp1_price: float,
@@ -2921,7 +2938,7 @@ class Bot:
         layer2_entry = stack.outer_entry if stack is not None else entry_price
         layer2_lots: float | None = None
         if self.config.risk.enabled:
-            risk_cfg = self._risk_now()
+            risk_cfg = self._risk_for(timeframe)
             lots = split_lots(
                 risk=risk_cfg.risk_per_trade,
                 layer1_entry=entry_price,
