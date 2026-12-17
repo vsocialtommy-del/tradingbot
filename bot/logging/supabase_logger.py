@@ -578,6 +578,13 @@ class SupabaseLogger:
                .eq("bot", bot).execute())
         return list(res.data or [])
 
+    def zone_grades(self, bot: str) -> list[dict[str, Any]]:
+        """Tommy's blind zone grades for this bot (SQL 021, 17 Dec 2026)."""
+        res = (self._client.table("zone_grades")
+               .select("account,setup_key,grade,note,updated_at")
+               .eq("bot", bot).execute())
+        return list(res.data or [])
+
     def find_setup_by_key(self, key: str, near: datetime | None = None) -> dict[str, Any] | None:
         """The setup whose id starts with ``key`` (the s=xxxxxxxx tag in the
         order comment). If several, the one created closest before ``near``."""

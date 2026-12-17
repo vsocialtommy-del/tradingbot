@@ -37,12 +37,13 @@ from typing import Any
 import pandas as pd
 from loguru import logger
 
-from bot.journal.trade_chart import ChartTrade, Layer, classify_exit, render, summary
+from bot.journal.trade_chart import ChartTrade, Layer, classify_exit, render, render_blind, summary
 
 BUCKET = "trade-charts"
-VERSION = 2
+VERSION = 3
 """Picture version. Pictures saved with an older version are redrawn
-(v2, 27 Nov 2026: zone formed time fixed to real UTC)."""
+(v2, 27 Nov 2026: zone formed time fixed to real UTC; v3, 17 Dec 2026: a
+second, blind picture cut at the entry for zone grading)."""
 AFTER_CLOSE = timedelta(minutes=30)
 REVIEW_SECONDS = 300.0
 """How often the dashboard trade reviews are copied to the laptop."""
@@ -125,6 +126,7 @@ class TradeJournal:
         self._warned = False
         self._reviews_next = 0.0
         self._reviews_warned = False
+        self._grades_warned = False
 
     # ---- called from the bot loop ----------------------------------------
 
@@ -149,6 +151,7 @@ class TradeJournal:
             else:
                 logger.warning(f"journal: reading trade reviews failed ({exc}); trading not affected")
             return 0
+        self._sync_grades()
         by_acct: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
             by_acct.setdefault(str(r.get("account") or "acct"), []).append(r)
@@ -166,6 +169,35 @@ class TradeJournal:
             except OSError as exc:
                 logger.warning(f"journal: reviews.json not saved ({exc})")
         return n
+
+    def _sync_grades(self) -> int:
+        """Copy Tommy's blind zone grades (SQL 021, 17 Dec 2026) to
+        ``<local_dir>/<bot>/<account>/grades.json``. Never raises; until SQL
+        021 is run it warns once."""
+        if self.local_dir is None:
+            return 0
+        try:
+            rows = self._sb.zone_grades(self.bot)
+        except Exception as exc:  # noqa: BLE001
+            if not self._grades_warned:
+                logger.warning(f"journal: zone grades not copied ({exc}); run migrations/021_zone_grades.sql "
+                               "in Supabase to turn them on. Trading not affected.")
+                self._grades_warned = True
+            return 0
+        by_acct: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            by_acct.setdefault(str(r.get("account") or "acct"), {})[str(r["setup_key"])] = {
+                k: r.get(k) for k in ("grade", "note", "updated_at")}
+        for acct, d in by_acct.items():
+            out = self.local_dir / self.bot / acct / "grades.json"
+            text = json.dumps(dict(sorted(d.items())), indent=1, default=str)
+            try:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                if not out.exists() or out.read_text(encoding="utf-8") != text:
+                    out.write_text(text, encoding="utf-8")
+            except OSError as exc:
+                logger.warning(f"journal: grades.json not saved ({exc})")
+        return sum(len(d) for d in by_acct.values())
 
     def note_rows(self, rows: list[dict[str, Any]], account: int | None) -> None:
         """closed_trades rows from the dashboard sync (every position the bot
@@ -254,6 +286,17 @@ class TradeJournal:
         info["v"] = VERSION
         day = pd.Timestamp(first).tz_convert("Europe/London").strftime("%Y-%m-%d")
         path = f"{self.bot}/{account or 'acct'}/{day}/{key}.png"
+        # Blind copy for zone grading (17 Dec 2026): cut at the entry. A
+        # failure here never stops the normal picture.
+        blind = None
+        try:
+            blind = render_blind(trade, window, ema)
+            bpath = path[:-4] + "_blind.png"
+            self._sb.upload_file(BUCKET, bpath, blind, "image/png")
+            info["blind_path"] = bpath
+        except Exception as exc:  # noqa: BLE001
+            blind = None
+            logger.warning(f"journal: blind picture for {key} not made ({exc})")
         self._sb.upload_file(BUCKET, path, png, "image/png")
         self._sb.upsert_rows("trade_charts", [{
             "bot": self.bot, "account": account or 0, "setup_key": key, "path": path,
@@ -262,6 +305,8 @@ class TradeJournal:
         if self.local_dir is not None:
             try:
                 save_local(self.local_dir, path, png, info)
+                if blind is not None:
+                    (self.local_dir / info["blind_path"]).write_bytes(blind)
             except OSError as exc:
                 logger.warning(f"journal: laptop copy of {key} not saved ({exc})")
         return path

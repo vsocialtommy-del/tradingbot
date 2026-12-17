@@ -116,9 +116,9 @@ def test_picture_and_numbers_saved_once() -> None:
     j.note_rows(_rows(), 540334604)
     now = T0 + timedelta(minutes=45)
     _run(j, now)
-    assert len(sb.files) == 1
-    path, png = next(iter(sb.files.items()))
-    assert path == "M1/540334604/2026-11-26/124c34a8.png" and png[:4] == b"\x89PNG"
+    assert sorted(sb.files) == ["M1/540334604/2026-11-26/124c34a8.png",
+                                "M1/540334604/2026-11-26/124c34a8_blind.png"]
+    assert all(png[:4] == b"\x89PNG" for png in sb.files.values())
     row = sb.rows[0]
     assert (row["account"], row["setup_key"]) == (540334604, "124c34a8")
     d = row["data"]
@@ -127,10 +127,11 @@ def test_picture_and_numbers_saved_once() -> None:
     assert d["reward_pts"] == -0.01 and d["profit"] == 0.39 and d["result"] == "WIN"
     assert [x["name"] for x in d["layers"]] == ["L1", "L2", "L3 runner"]
     # 27 Nov 2026 bug: the zone time is broker clock, the chart needs real UTC.
-    assert d["zone_formed"] == (T0 - timedelta(minutes=20)).isoformat() and d["v"] == 2
+    assert d["zone_formed"] == (T0 - timedelta(minutes=20)).isoformat() and d["v"] == 3
+    assert d["blind_path"] == "M1/540334604/2026-11-26/124c34a8_blind.png"
     # Already done: not drawn again.
     _run(j, now + timedelta(minutes=5))
-    assert len(sb.files) == 1
+    assert len(sb.files) == 2
 
 
 def test_missing_table_switches_it_off_quietly(caplog) -> None:
@@ -171,7 +172,7 @@ def test_old_pictures_are_redrawn() -> None:
     j = _journal(sb)
     j.note_rows(_rows(), 540334604)
     _run(j, T0 + timedelta(minutes=45))
-    assert len(sb.files) == 1 and sb.rows[-1]["data"]["v"] == 2
+    assert len(sb.files) == 2 and sb.rows[-1]["data"]["v"] == 3
 
 
 def test_laptop_copy_saved_next_to_the_upload(tmp_path) -> None:
@@ -187,6 +188,8 @@ def test_laptop_copy_saved_next_to_the_upload(tmp_path) -> None:
     import json
     info = json.loads(png.with_suffix(".json").read_text())
     assert info["result"] == "WIN" and info["direction"] == "SELL"
+    blind = tmp_path / "M1/540334604/2026-11-26/124c34a8_blind.png"
+    assert blind.read_bytes() == sb.files["M1/540334604/2026-11-26/124c34a8_blind.png"]
 
 
 def test_no_laptop_copy_unless_asked(tmp_path, monkeypatch) -> None:
@@ -195,7 +198,7 @@ def test_no_laptop_copy_unless_asked(tmp_path, monkeypatch) -> None:
     j = _journal(sb)
     j.note_rows(_rows(), 540334604)
     _run(j, T0 + timedelta(minutes=45))
-    assert len(sb.files) == 1 and not any(tmp_path.rglob("*.png"))
+    assert len(sb.files) == 2 and not any(tmp_path.rglob("*.png"))
 
 
 def test_fetch_copies_old_pictures_once(tmp_path) -> None:
@@ -216,3 +219,45 @@ def test_fetch_copies_old_pictures_once(tmp_path) -> None:
     assert fetch(SB(), "M5", since, tmp_path) == (1, 0, 0)
     assert (tmp_path / "M5/1/2026-12-01/aaaa1111.json").exists()
     assert fetch(SB(), "M5", since, tmp_path) == (0, 1, 0) and SB.calls == 1
+
+
+# ---- blind zone grading (17 Dec 2026) --------------------------------------
+
+def test_blind_picture_shows_nothing_after_the_entry() -> None:
+    from bot.journal.trade_chart import render_blind
+    t = ChartTrade("CLAUDE FTMO", 1, "k", "SELL", "M1", "W/M",
+                   [Layer("L1", 0.01, T0, 3572.1, T0 + timedelta(minutes=5), 3571.9, 0.14)],
+                   zone_top=3573.8, zone_bottom=3572.19, zone_formed=T0 - timedelta(minutes=20),
+                   entry=3572.19, sl=3575.68, tp1=3570.0)
+    c = _candles(1, T0 + timedelta(minutes=60), 200)
+    c.index = c.index - OFFSET                     # UTC like the journal passes them
+    before = c[c.index < T0]
+    a, b = render_blind(t, c, None), render_blind(t, before, None)
+    assert a[:4] == b"\x89PNG" and a == b        # later candles make no difference
+
+
+def test_grades_copied_to_the_laptop(tmp_path) -> None:
+    import json
+    sb = FakeSB()
+    sb.zone_grades = lambda bot: [
+        {"account": 540334604, "setup_key": "124c34a8", "grade": "strong", "note": "", "updated_at": "x"}]
+    sb.trade_reviews = lambda bot: []
+    j = TradeJournal(sb, bot="M1", bot_label="CLAUDE FTMO", symbol="XAUUSD",
+                     since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
+                     default_tf="M1", local_dir=tmp_path)
+    j.sync_reviews()
+    got = json.loads((tmp_path / "M1/540334604/grades.json").read_text())
+    assert got == {"124c34a8": {"grade": "strong", "note": "", "updated_at": "x"}}
+
+
+def test_missing_grades_table_never_breaks_reviews(tmp_path) -> None:
+    sb = FakeSB()
+    def boom(bot):
+        raise RuntimeError('relation "zone_grades" does not exist')
+    sb.zone_grades = boom
+    sb.trade_reviews = lambda bot: [{"account": 1, "setup_key": "aaaaaaaa", "verdict": "yes",
+                                     "reasons": [], "note": "", "updated_at": "x"}]
+    j = TradeJournal(sb, bot="M1", bot_label="CLAUDE FTMO", symbol="XAUUSD",
+                     since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
+                     default_tf="M1", local_dir=tmp_path)
+    assert j.sync_reviews() == 1 and j._grades_warned
