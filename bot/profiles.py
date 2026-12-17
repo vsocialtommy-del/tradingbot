@@ -275,6 +275,10 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                 # FVG trades 24 Nov - 16 Dec: 4 trades, 4 losses, -£107.50.
                 # The code stays; fvg_v=True brings it back.
                 fvg_v=False,
+                # 17 Dec 2026 (Tommy): M5 trades risk £100, M1 trades £50.
+                # 12-month estimate (FTMO prices): +£4,051 vs +£2,754 with both
+                # at £50, worst drawdown about -£944 vs -£924.
+                m5_risk_mult=2.0,
             )
             fixed = replace(cfg.risk, risk_pct=None, risk_per_trade=50.0,
                             count_first_layer_only_losses=False)

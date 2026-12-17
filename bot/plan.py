@@ -68,6 +68,10 @@ class PlanConfig:
         runner_keep_frac=0.25, runner_trail_points=4.0, m5_close_exit=False,
     ))
     """M5 trades: 75% at TP1, 25% trails 4 pts (as the M5 bot)."""
+    m5_risk_mult: float = 1.0
+    """M5 trades risk this many times the bot's £ per trade (17 Dec 2026,
+    Tommy: 2.0 = M5 £100 while M1 stays £50). The drawdown breaker still
+    scales it, and the -£200 dead stop's room check uses the bigger M5 risk."""
     daily_stop: float = 200.0
     profit_lock_after: float | None = 80.0
     """25 Nov 2026 (Tommy): once the day's closed P&L (after commission)
