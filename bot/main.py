@@ -396,6 +396,15 @@ class BotLoopConfig:
     point). TP unchanged. 12-month replay (£50, FTMO prices): +£1,925 on
     1,015 trades, worst drawdown -£1,708, vs +£1,735 on 1,066, -£1,728.
     None = off. Claude FTMO (and its demo copy): 1.0."""
+    m5_tp_r: float | None = None
+    """M5 W / M zones' TP1 at this many times the SL distance from the entry
+    (17 Dec 2026, Tommy), instead of the BOS level. The minimum reward
+    check still uses the BOS TP, so the same zones trade; the 25% runner
+    is unchanged. 12-month replay, M5 6 pt zones only, £100 a trade, FTMO
+    prices: 2R +£2,594 (57 trades, 45.6% win, worst drawdown -£461, passes
+    the FTMO 10k by 25 Feb 2026) vs the BOS TP +£768 (68.4%, -£259, never
+    reaches +£1,000). None = off (TP at the BOS). Claude FTMO (and its
+    demo copy): 2.0."""
     tp_live_spread: bool = False
     """Live-spread TP (11 Dec 2026, Tommy): move TP1 closer to the entry by
     the spread at the moment the trade is placed, on buys and sells, on top
@@ -655,6 +664,7 @@ class Bot:
                if self.config.min_reward_frac else "")
             + (f", M1 zones' TP at least {self.config.min_reward_frac_m1:g} x the SL distance"
                if self.config.min_reward_frac_m1 else "")
+            + (f", M5 zones' TP at {self.config.m5_tp_r:g}R" if self.config.m5_tp_r else "")
             + (", TP moved closer by the live spread" if self.config.tp_live_spread else "")
             + (f", SL at least {self.config.min_sl_points:g} pts" if self.config.min_sl_points else "")
             + (f", M5 zones need a clear BOS ({self.config.m5_clear_bos_frac:g} zone heights)"
@@ -2741,6 +2751,18 @@ class Bot:
                     f"{risk_pts:.2f} pts of risk (needs {frac:g} x)"
                 )
                 return False
+        # 2b1. M5 TP at a multiple of the risk (17 Dec 2026, Tommy): after the
+        # minimum reward check (which still uses the BOS TP), M5 W / M zones
+        # take TP1 at ``m5_tp_r`` x the SL distance from the entry.
+        if (self.config.m5_tp_r and fvg_levels is None
+                and (timeframe or self.config.ohlc_timeframe) == "M5"):
+            risk_pts = abs(float(entry_price) - float(sl_price))
+            d = 1 if zone.direction == "BUY" else -1
+            new_tp = round(float(entry_price) + d * self.config.m5_tp_r * risk_pts, 2)
+            logger.info(
+                f"M5 TP at {self.config.m5_tp_r:g}R: {float(tp1_price):.2f} -> {new_tp:.2f}"
+            )
+            tp1_price = new_tp
         # 2b2. Live-spread TP (11 Dec 2026, Tommy): bring TP1 closer by the
         # spread right now, buys and sells, so the broker's spread can't
         # stop it filling at the level price usually turns at. The minimum
