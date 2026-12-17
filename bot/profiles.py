@@ -307,6 +307,10 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # 12-month replay (£50): +£1,925, -£1,708 worst
                           # drawdown vs +£1,735, -£1,728. TP unchanged.
                           m5_clear_bos_frac=1.0,
+                          # 17 Dec 2026 (Tommy): M5 zones' TP at 2R from the
+                          # entry instead of the BOS. 12-month replay, M5 only,
+                          # £100, FTMO prices: +£2,594 vs +£768.
+                          m5_tp_r=2.0,
                           journal_since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                           journal_label="CLAUDE FTMO",
                           # 29 Nov 2026: phone notification on every closed trade,
