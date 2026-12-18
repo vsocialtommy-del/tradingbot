@@ -90,22 +90,37 @@ def trader(tmp_path, bid, ask):
     return FendiTrader(b, tmp_path / "state.json"), b
 
 
-def test_limit_20pct_in_backup_sl_10_past_his(tmp_path):
+def orders(b):
+    return [c for c in b.calls if c[0] in ("limit", "market")]
+
+
+def _bars(rows, start=1000, step=300):
+    """rows of (open, close); the last row is the candle still forming."""
+    idx = pd.to_datetime([start + i * step for i in range(len(rows))], unit="s", utc=True)
+    return pd.DataFrame({"open": [r[0] for r in rows], "close": [r[1] for r in rows]}, index=idx)
+
+
+def test_top_001_and_rest_at_20pct_backup_sl(tmp_path):
     t, b = trader(tmp_path, 3695.0, 3695.3)
     t.on_message(1, SELL, NOW, None)
-    kind, d, lots, price, sl, tp = b.calls[0]
-    assert (kind, d, price, tp) == ("limit", "SELL", 3701.6, 3696)
-    assert sl == 3710 + BACKUP_PTS                       # backup, not his SL
-    assert lots == 0.15                                  # £100 to HIS SL (8.4 pts = £636 a lot)
+    (k1, _, lots1, p1, sl1, tp1), (k2, _, lots2, p2, sl2, tp2) = orders(b)
+    assert (k1, p1, lots1) == ("limit", 3700, 0.01)              # top of his zone
+    assert (k2, p2) == ("limit", 3701.6)                          # 20% in
+    assert sl1 == sl2 == 3710 + BACKUP_PTS and tp1 == tp2 == 3696
+    # £100 in total to HIS SL: 0.01 x 10 pts = £7.58, the rest over 8.4 pts
+    assert lots2 == 0.14
 
 
-def test_market_when_already_deeper_skip_past_his_sl(tmp_path):
-    t, b = trader(tmp_path, 3703.0, 3703.3)
+def test_already_in_zone_takes_it_at_market(tmp_path):
+    t, b = trader(tmp_path, 3701.0, 3701.3)                       # past the top, not 20%
     t.on_message(1, SELL, NOW, None)
-    assert b.calls[0][0] == "market"
-    t2, b2 = trader(tmp_path / "x", 3710.5, 3710.8)
+    assert [o[0] for o in orders(b)] == ["market", "limit"]
+    t2, b2 = trader(tmp_path / "x", 3703.0, 3703.3)               # past 20% too
     t2.on_message(1, SELL, NOW, None)
-    assert b2.calls == []
+    assert [o[0] for o in orders(b2)] == ["market", "market"]
+    t3, b3 = trader(tmp_path / "y", 3710.5, 3710.8)               # past his SL
+    t3.on_message(1, SELL, NOW, None)
+    assert b3.calls == []
 
 
 def test_skips_risky_and_old(tmp_path):
@@ -115,56 +130,69 @@ def test_skips_risky_and_old(tmp_path):
     assert b.calls == []
 
 
-def _bars(o, c):
-    idx = pd.to_datetime([1000, 1300, 1600], unit="s", utc=True)
-    return pd.DataFrame({"open": [0, o, 0], "close": [0, c, 0]}, index=idx)
+def test_one_visit_only_cancels_20pct_when_price_leaves_zone(tmp_path):
+    t, b = trader(tmp_path, 3695.0, 3695.3)
+    t.on_message(1, SELL, NOW, None)
+    b.bars = _bars([(3699, 3699.5), (3699.5, 3700.2)], step=60)
+    b.bid, b.ask = 3700.4, 3700.7                                 # touches the zone
+    b.positions.append(b.pending.pop(0))                          # top 0.01 filled
+    t.tick(NOW)
+    assert t.live[1].touched and not any(c[0] == "cancel" for c in b.calls)
+    b.bars = _bars([(3699.5, 3700.2), (3700.2, 3699.1), (3699.1, 3699)], step=60)
+    b.bid, b.ask = 3699.0, 3699.3                                 # closed back out
+    t.tick(NOW)
+    assert ("cancel", 102) in b.calls                             # the 20% order
+
+
+def test_stays_if_price_still_in_zone(tmp_path):
+    t, b = trader(tmp_path, 3701.0, 3701.3)                       # in the zone already
+    t.on_message(1, SELL, NOW, None)
+    b.bars = _bars([(3700.5, 3701.2), (3701.2, 3700.8), (3700.8, 3701)], step=60)
+    t.tick(NOW); t.tick(NOW)
+    assert not any(c[0] == "cancel" for c in b.calls)
 
 
 def test_m5_rule_needs_open_and_close_past_his_sl(tmp_path):
-    t, b = trader(tmp_path, 3703.0, 3703.3)
+    t, b = trader(tmp_path, 3703.0, 3703.3)                       # both at market
     t.on_message(1, SELL, NOW, None)
-    b.bars = _bars(3709.0, 3711.0)                       # opened inside, closed past
+    b.bars = _bars([(3708, 3709), (3709.0, 3711.0), (3711, 3711)])
     t.tick(NOW)
     assert not any(c[0] == "close" for c in b.calls)
-    b.bars = _bars(3711.0, 3712.0)
-    b.bars.index = pd.to_datetime([1300, 1600, 1900], unit="s", utc=True)
+    b.bars = _bars([(3709, 3711), (3711.0, 3712.0), (3712, 3712)], start=1300)
     t.tick(NOW)
-    assert ("close", 101) in b.calls and t.live[1].done
+    assert ("close", 101) in b.calls and ("close", 102) in b.calls and t.live[1].done
 
 
-def test_first_message_be_if_in_profit(tmp_path):
+def test_first_message_be_per_entry_if_in_profit(tmp_path):
     t, b = trader(tmp_path, 3695.0, 3695.3)
     t.on_message(1, SELL, NOW, None)
-    b.fill(); b.bid, b.ask = 3699.0, 3699.3
+    b.fill(); b.bid, b.ask = 3700.5, 3700.8                       # top in loss, 20% in profit
     t.on_message(2, "Running 25 pips", NOW, 1)
-    assert ("modify", 101, 3701.6) in b.calls and t.live[1].be
-    b.bars = _bars(3711.0, 3712.0)                       # after BE the M5 rule is off
-    t.tick(NOW)
-    assert not any(c[0] == "close" for c in b.calls)
+    assert ("modify", 102, 3701.6) in b.calls
+    assert not any(c[0] == "modify" and c[1] == 101 for c in b.calls)
+    top, l20 = t.live[1].legs
+    assert l20.be and not top.be
 
 
-def test_first_message_in_loss_keeps_his_sl_and_risk_hit_closes(tmp_path):
+def test_risk_hit_closes_everything(tmp_path):
     t, b = trader(tmp_path, 3695.0, 3695.3)
     t.on_message(1, SELL, NOW, None)
-    b.fill(); b.bid, b.ask = 3704.0, 3704.3
-    t.on_message(2, "Running", NOW, 1)
-    assert not any(c[0] == "modify" for c in b.calls) and not t.live[1].be
-    t2, b2 = trader(tmp_path / "y", 3695.0, 3695.3)
-    t2.on_message(1, SELL, NOW, None)
-    b2.fill()
-    t2.on_message(2, "SL risk hit", NOW, 1)
-    assert ("close", 101) in b2.calls
+    b.fill()
+    t.on_message(2, "SL risk hit", NOW, 1)
+    assert ("close", 101) in b.calls and ("close", 102) in b.calls
 
 
-def test_unfilled_cancelled_at_message_or_4h(tmp_path):
+def test_waiting_orders_cancelled_at_message_or_4h(tmp_path):
     t, b = trader(tmp_path, 3695.0, 3695.3)
     t.on_message(1, SELL, NOW, None)
     t.on_message(2, "Running", NOW, 1)
-    assert ("cancel", 101) in b.calls
+    assert ("cancel", 101) in b.calls and ("cancel", 102) in b.calls
     t2, b2 = trader(tmp_path / "z", 3695.0, 3695.3)
     t2.on_message(1, SELL, NOW, None)
+    b2.bars = _bars([(3695, 3695), (3695, 3695), (3695, 3695)], step=60)
     t2.tick(NOW + timedelta(hours=4, minutes=1))
-    assert ("cancel", 101) in b2.calls
+    assert ("cancel", 101) in b2.calls and ("cancel", 102) in b2.calls
+    assert t2.live[1].done
 
 
 def test_state_survives_restart(tmp_path):
@@ -172,9 +200,9 @@ def test_state_survives_restart(tmp_path):
     t.on_message(5, SELL, NOW, None)
     t2 = FendiTrader(b, tmp_path / "state.json")
     t2.load()
-    assert t2.last_msg_id == 5 and t2.live[5].backup == 3720
+    assert t2.last_msg_id == 5 and t2.live[5].backup == 3720 and len(t2.live[5].legs) == 2
     t2.on_message(5, SELL, NOW, None)                    # same message again: ignored
-    assert len([c for c in b.calls if c[0] == "limit"]) == 1
+    assert len(orders(b)) == 2
 
 
 def test_m5_slot_defaults_to_fendi(mocker, monkeypatch):

@@ -1,22 +1,24 @@
 """Trading Fendi's signals on the CLAUDE DEMO account (18 Dec 2026).
 
-Backtest (his non-risky signals, FTMO candles, £100 a trade): 77 trades in six
-months, +£711. Rules:
+Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
+88 signals traded, 52% in profit, +£449, max drawdown -£224. Rules:
 
 * only non-risky signals ("Risky" / "High risk" ones are skipped)
-* after he posts: the whole position goes in once price is 20% into his zone
-  (a limit order there; at market if price is already deeper, but not past
-  his SL)
+* after he posts, two entries: 0.01 lots at the top of his zone (the edge
+  price reaches first) and the rest of the £100 at 20% into it. Limit orders;
+  any entry price has already passed goes in at market (not past his SL)
+* one visit only: once price has touched his zone and an M1 candle closes back
+  out of it, the 20% order is cancelled; we never wait for it to come back
 * his SL is the M5 rule, as he trades it: out only when an M5 candle opens
   AND closes past his SL (the bot checks every closed M5 candle). The SL
   sitting at the broker is a backup 10 pts past his SL, only there in case
   the bot stops; it was never touched in the backtest
 * £100 risk is measured to his SL; TP at his TP1 (TP open: 4 pts past the
   zone edge)
-* pending orders are cancelled at his first follow-up message or after 4 h
+* orders still waiting are cancelled at his first follow-up message or after 4 h
 * his first follow-up (a reply to the signal): "risk hit" / "failed" closes
-  the trade; anything else moves the SL to break even if the trade is in
-  profit then (if not, his SL stays)
+  everything; anything else moves each filled entry's SL to its own break
+  even if that entry is in profit then (if not, his M5 rule stays)
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ from bot.fendi.parse import Signal, parse_signal, reply_kind
 SYMBOL = "XAUUSD"
 RISK_GBP = 100.0
 BACKUP_PTS = 10.0             # broker SL this far past his SL (bot-down backup)
+TOP_LOTS = 0.01               # the small entry at the top of his zone
 PENDING_FOR = timedelta(hours=4)
 FENDI_MAGIC = 771100          # tags the demo's Fendi orders
 
@@ -52,21 +55,38 @@ class Broker(Protocol):       # the parts of MT5Connector used here
 
 
 @dataclass
+class Leg:
+    """One entry: 'top' (0.01 at his zone edge) or '20' (the rest, 20% in)."""
+    name: str
+    ticket: int               # order ticket (= position ticket once filled)
+    entry: float
+    lots: float
+    be: bool = False          # SL moved to break even at his message
+    done: bool = False
+
+
+@dataclass
 class Live:
     """One of his signals the demo is trading."""
     msg_id: int
     direction: str
-    entry: float
+    near: float               # his zone edge price reaches first
+    entry: float              # 20% in
     sl: float                 # his SL (the M5 rule line)
     tp: float
-    ticket: int               # order ticket (= position ticket once filled)
     posted: str               # ISO UTC
     backup: float = 0.0       # broker SL (10 pts past his)
+    legs: list[Leg] = field(default_factory=list)
+    touched: bool = False     # price has been in his zone
+    touch_bar: int = 0        # M1 candle (open time) when it first touched
     replied: bool = False
-    be: bool = False          # SL moved to break even at his message
-    last_bar: int = 0         # last M5 candle checked for the SL rule
     done: bool = False
+    last_bar: int = 0         # last M5 candle checked for the SL rule
     note: str = ""
+
+    @property
+    def d(self) -> int:
+        return 1 if self.direction == "BUY" else -1
 
 
 @dataclass
@@ -84,7 +104,9 @@ class FendiTrader:
         except (OSError, ValueError):
             return
         self.last_msg_id = int(raw.get("last_msg_id", 0))
-        self.live = {int(k): Live(**v) for k, v in raw.get("live", {}).items()}
+        for k, v in raw.get("live", {}).items():
+            legs = [Leg(**g) for g in v.pop("legs", [])]
+            self.live[int(k)] = Live(**v, legs=legs)
 
     def save(self) -> None:
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -123,106 +145,150 @@ class FendiTrader:
         if (here - sig.sl) * d <= 0:
             logger.info(f"fendi: skipped {tag}: price {here:.2f} already past his SL")
             return
-        per_lot = self.broker.calc_loss_per_lot(SYMBOL, sig.direction, sig.entry, sig.sl)
-        if not per_lot:
+        near, e20 = sig.near, sig.entry
+        top_loss = self.broker.calc_loss_per_lot(SYMBOL, sig.direction, near, sig.sl)
+        per_lot = self.broker.calc_loss_per_lot(SYMBOL, sig.direction, e20, sig.sl)
+        if not per_lot or not top_loss:
             logger.warning(f"fendi: skipped {tag}: can't price the SL")
             return
-        lots = max(0.01, math.floor(self.risk / per_lot * 100) / 100)
-        comment = f"fendi:{msg_id}"
+        rest = self.risk - TOP_LOTS * top_loss
+        lots = max(0.01, math.floor(rest / per_lot * 100) / 100)
         backup = round(sig.sl - d * BACKUP_PTS, 2)
-        if (here - sig.entry) * d <= 0:                  # already 20%+ into the zone
-            ticket = self.broker.place_market_order(SYMBOL, sig.direction, lots, sl=backup,
-                                                    tp=sig.tp, comment=comment)
-            how = f"at market {here:.2f}"
-        else:
-            ticket = self.broker.place_limit_order(SYMBOL, sig.direction, lots, sig.entry,
-                                                   sl=backup, tp=sig.tp, comment=comment)
-            how = f"limit at {sig.entry:.2f}"
-        self.live[msg_id] = Live(msg_id, sig.direction, sig.entry, sig.sl, sig.tp, ticket,
-                                 when.isoformat(), backup=backup)
-        logger.info(f"fendi: {tag} TP {sig.tp:g}: {lots:.2f} lots {how} (ticket {ticket}); "
-                    f"out on an M5 open+close past {sig.sl:g}, backup SL {backup:g}")
+        lv = Live(msg_id, sig.direction, near, e20, sig.sl, sig.tp, when.isoformat(), backup=backup)
+        bits = []
+        for name, price, size in (("top", near, TOP_LOTS), ("20", e20, lots)):
+            comment = f"fendi:{msg_id}:{name}"
+            if (here - price) * d <= 0:                  # price already there: take it
+                t = self.broker.place_market_order(SYMBOL, sig.direction, size, sl=backup,
+                                                   tp=sig.tp, comment=comment)
+                bits.append(f"{size:.2f} at market {here:.2f}")
+            else:
+                t = self.broker.place_limit_order(SYMBOL, sig.direction, size, price,
+                                                  sl=backup, tp=sig.tp, comment=comment)
+                bits.append(f"{size:.2f} limit {price:.2f}")
+            lv.legs.append(Leg(name, t, price, size))
+        lv.touched = (here - near) * d <= 0
+        self.live[msg_id] = lv
+        logger.info(f"fendi: {tag} TP {sig.tp:g}: {' + '.join(bits)}; out on an M5 open+close "
+                    f"past {sig.sl:g}, backup SL {backup:g}")
 
     def _on_reply(self, lv: Live, text: str) -> None:
         if lv.replied or lv.done:
             return
         lv.replied = True
         kind = reply_kind(text)
-        pos = self._position(lv)
-        if pos is None:
-            self._cancel(lv, "his first message came before it filled")
-            return
-        d = 1 if lv.direction == "BUY" else -1
-        if kind == "bad":
-            self.broker.close_position(pos["ticket"])
-            lv.done, lv.note = True, "closed on his risk-hit message"
-            logger.info(f"fendi: {lv.msg_id} closed: \"{text[:40]}\"")
-            return
+        for g in self._legs(lv):
+            if self._pending(g) is not None:
+                self._cancel(g, "his first message came before it filled")
         px = self.broker.get_current_price(SYMBOL)
-        now = px["bid"] if d == 1 else px["ask"]          # price we'd close at
-        if (now - lv.entry) * d > 0:
-            self.broker.modify_order(pos["ticket"], sl=lv.entry)
-            lv.be = True
-            logger.info(f"fendi: {lv.msg_id} SL to break even {lv.entry:.2f} after \"{text[:40]}\"")
-        else:
-            logger.info(f"fendi: {lv.msg_id} his message came while in a loss; his SL stays")
+        now = px["bid"] if lv.d == 1 else px["ask"]       # price we'd close at
+        for g in self._legs(lv):
+            pos = self._position(g)
+            if pos is None:
+                continue
+            if kind == "bad":
+                self.broker.close_position(pos["ticket"])
+                g.done = True
+                logger.info(f"fendi: {lv.msg_id} {g.name} closed: \"{text[:40]}\"")
+            elif (now - g.entry) * lv.d > 0:
+                self.broker.modify_order(pos["ticket"], sl=g.entry)
+                g.be = True
+                logger.info(f"fendi: {lv.msg_id} {g.name} SL to break even {g.entry:.2f}")
+            else:
+                logger.info(f"fendi: {lv.msg_id} {g.name} in a loss at his message; M5 rule stays")
 
     # ---- housekeeping (every few seconds) ---------------------------------
     def tick(self, now: datetime) -> None:
         changed = False
-        bars = None
+        m1 = m5 = None
         for lv in list(self.live.values()):
             if lv.done:
                 continue
-            pending = self._pending(lv)
-            pos = self._position(lv)
-            if pending is not None and now - datetime.fromisoformat(lv.posted) > PENDING_FOR:
-                self._cancel(lv, "not filled within 4 hours"); changed = True
-            elif pending is None and pos is None:
-                lv.done, lv.note = True, "closed (TP / BE / backup SL)"; changed = True
+            expired = now - datetime.fromisoformat(lv.posted) > PENDING_FOR
+            waiting = [g for g in self._legs(lv) if self._pending(g) is not None]
+            filled = [(g, p) for g in self._legs(lv) if (p := self._position(g)) is not None]
+            if waiting:
+                if m1 is None:
+                    m1 = self.broker.get_ohlc(SYMBOL, "M1", 3)
+                changed |= self._one_visit(lv, m1, bool(filled))
+                for g in waiting:
+                    if g.done:
+                        continue
+                    if expired:
+                        self._cancel(g, "not filled within 4 hours"); changed = True
+            for g, pos in filled:
+                if not g.be:
+                    if m5 is None:
+                        m5 = self.broker.get_ohlc(SYMBOL, "M5", 3)
+                    changed |= self._m5_rule(lv, g, pos, m5)
+            for g in self._legs(lv):
+                if self._pending(g) is None and self._position(g) is None:
+                    g.done = True
+            if all(g.done for g in lv.legs):
+                lv.done, lv.note = True, lv.note or "finished"
+                changed = True
                 logger.info(f"fendi: {lv.msg_id} finished")
-            elif pos is not None and not lv.be:
-                if bars is None:
-                    bars = self.broker.get_ohlc(SYMBOL, "M5", 3)
-                changed |= self._m5_rule(lv, pos, bars)
         if changed:
             self.save()
 
-    def _m5_rule(self, lv: Live, pos: dict[str, Any], bars: Any) -> bool:
+    def _one_visit(self, lv: Live, m1: Any, top_filled: bool) -> bool:
+        """Once price has been in his zone, an M1 candle closing back out of it
+        cancels the orders still waiting: we never wait for it to come back."""
+        if m1 is None or len(m1) < 2:
+            return False
+        if not lv.touched:
+            px = self.broker.get_current_price(SYMBOL)
+            here = px["ask"] if lv.d == 1 else px["bid"]
+            if top_filled or (here - lv.near) * lv.d <= 0:
+                lv.touched = True
+                lv.touch_bar = int(m1.index[-1].timestamp())   # the candle forming now
+                return True
+            return False
+        if not lv.touch_bar:
+            lv.touch_bar = int(m1.index[-1].timestamp())
+        t = int(m1.index[-2].timestamp())                  # last closed M1 candle
+        c = float(m1.iloc[-2]["close"])
+        if t >= lv.touch_bar and (c - lv.near) * lv.d > 0:
+            for g in self._legs(lv):
+                if self._pending(g) is not None:
+                    self._cancel(g, "price left his zone without reaching it")
+            return True
+        return False
+
+    def _m5_rule(self, lv: Live, g: Leg, pos: dict[str, Any], bars: Any) -> bool:
         """His SL: out when a closed M5 candle opened AND closed past it.
         ``bars``: the last few M5 candles, the forming one last."""
         if bars is None or len(bars) < 2:
             return False
         bar = bars.iloc[-2]                               # last closed candle
         t = int(bars.index[-2].timestamp())
-        if t <= lv.last_bar:
-            return False
-        lv.last_bar = t
         if t + 300 <= int(pos.get("time", 0)):            # closed before we were in
-            return True
-        d = 1 if lv.direction == "BUY" else -1
+            return False
         o, c = float(bar["open"]), float(bar["close"])
-        if (lv.sl - o) * d > 0 and (lv.sl - c) * d > 0:
+        if (lv.sl - o) * lv.d > 0 and (lv.sl - c) * lv.d > 0:
             self.broker.close_position(pos["ticket"])
-            lv.done, lv.note = True, "M5 candle opened and closed past his SL"
-            logger.info(f"fendi: {lv.msg_id} closed: M5 candle {o:.2f} -> {c:.2f} past his SL {lv.sl:g}")
-        return True
+            g.done = True
+            logger.info(f"fendi: {lv.msg_id} {g.name} closed: M5 candle {o:.2f} -> {c:.2f} "
+                        f"past his SL {lv.sl:g}")
+            return True
+        return False
 
-    def _pending(self, lv: Live) -> dict[str, Any] | None:
-        return next((o for o in self.broker.get_pending_orders(SYMBOL) if int(o["ticket"]) == lv.ticket), None)
+    def _legs(self, lv: Live) -> list[Leg]:
+        return [g for g in lv.legs if not g.done]
 
-    def _position(self, lv: Live) -> dict[str, Any] | None:
+    def _pending(self, g: Leg) -> dict[str, Any] | None:
+        return next((o for o in self.broker.get_pending_orders(SYMBOL) if int(o["ticket"]) == g.ticket), None)
+
+    def _position(self, g: Leg) -> dict[str, Any] | None:
         for p in self.broker.get_open_positions(SYMBOL):
-            if int(p["ticket"]) == lv.ticket or int(p.get("identifier", 0)) == lv.ticket \
-                    or p.get("comment") == f"fendi:{lv.msg_id}":
+            if int(p["ticket"]) == g.ticket or int(p.get("identifier", 0)) == g.ticket:
                 return p
         return None
 
-    def _cancel(self, lv: Live, why: str) -> None:
-        if self._pending(lv) is not None:
-            try:
-                self.broker.cancel_pending_order(lv.ticket)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(f"fendi: cancel {lv.ticket} failed ({exc})")
-        lv.done, lv.note = True, why
-        logger.info(f"fendi: {lv.msg_id} order cancelled: {why}")
+    def _cancel(self, g: Leg, why: str) -> None:
+        try:
+            self.broker.cancel_pending_order(g.ticket)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"fendi: cancel {g.ticket} failed ({exc})")
+        g.done = True
+        logger.info(f"fendi: {g.name} order {g.ticket} cancelled: {why}")
