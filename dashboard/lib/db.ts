@@ -87,10 +87,20 @@ export function checkMaxLosses(raw: unknown): number | null | Error {
 
 // The MT5 account the bot is logged into now (from its status row), so the
 // calendar only shows that account's trades. null = not known yet.
-export async function currentAccount(sb: NonNullable<ReturnType<typeof db>>, bot: Bot): Promise<number | null> {
+// 18 Dec 2026: a bot can also send ``calendar_from`` (ISO time): its calendar
+// starts fresh from then. Older trades stay in the database, just not shown.
+async function statusFilter(sb: NonNullable<ReturnType<typeof db>>, bot: Bot): Promise<{ login: number | null; from: string | null }> {
   const { data } = await sb.from("bot_status").select("data").eq("bot", bot).maybeSingle();
-  const login = (data?.data as { account?: { login?: number } } | undefined)?.account?.login;
-  return typeof login === "number" ? login : null;
+  const d = data?.data as { account?: { login?: number }; calendar_from?: string } | undefined;
+  const login = d?.account?.login;
+  return {
+    login: typeof login === "number" ? login : null,
+    from: typeof d?.calendar_from === "string" ? d.calendar_from : null,
+  };
+}
+
+export async function currentAccount(sb: NonNullable<ReturnType<typeof db>>, bot: Bot): Promise<number | null> {
+  return (await statusFilter(sb, bot)).login;
 }
 
 // closed_trades for this account (rows from before SQL 017 have no account
@@ -99,8 +109,12 @@ export async function tradesQuery<T>(
   sb: NonNullable<ReturnType<typeof db>>, bot: Bot, cols: string,
   build: (q: any) => any,
 ): Promise<{ data: T[] | null; error: { message: string } | null }> {
-  const login = await currentAccount(sb, bot);
-  const base = () => build(sb.from("closed_trades").select(cols).eq("bot", bot));
+  const { login, from } = await statusFilter(sb, bot);
+  const base = () => {
+    let q = build(sb.from("closed_trades").select(cols).eq("bot", bot));
+    if (from) q = q.gte("close_time", from);
+    return q;
+  };
   if (login !== null) {
     const res = await base().or(`account.eq.${login},account.is.null`);
     if (!res.error || !/account/i.test(res.error.message)) return res;
