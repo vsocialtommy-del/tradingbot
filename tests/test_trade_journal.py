@@ -127,7 +127,7 @@ def test_picture_and_numbers_saved_once() -> None:
     assert d["reward_pts"] == -0.01 and d["profit"] == 0.39 and d["result"] == "WIN"
     assert [x["name"] for x in d["layers"]] == ["L1", "L2", "L3 runner"]
     # 27 Nov 2026 bug: the zone time is broker clock, the chart needs real UTC.
-    assert d["zone_formed"] == (T0 - timedelta(minutes=20)).isoformat() and d["v"] == 3
+    assert d["zone_formed"] == (T0 - timedelta(minutes=20)).isoformat() and d["v"] == 4
     assert d["blind_path"] == "M1/540334604/2026-11-26/124c34a8_blind.png"
     # Already done: not drawn again.
     _run(j, now + timedelta(minutes=5))
@@ -172,7 +172,7 @@ def test_old_pictures_are_redrawn() -> None:
     j = _journal(sb)
     j.note_rows(_rows(), 540334604)
     _run(j, T0 + timedelta(minutes=45))
-    assert len(sb.files) == 2 and sb.rows[-1]["data"]["v"] == 3
+    assert len(sb.files) == 2 and sb.rows[-1]["data"]["v"] == 4
 
 
 def test_laptop_copy_saved_next_to_the_upload(tmp_path) -> None:

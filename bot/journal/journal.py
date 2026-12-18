@@ -40,7 +40,7 @@ from loguru import logger
 from bot.journal.trade_chart import ChartTrade, Layer, classify_exit, render, render_blind, summary
 
 BUCKET = "trade-charts"
-VERSION = 3
+VERSION = 4
 """Picture version. Pictures saved with an older version are redrawn
 (v2, 27 Nov 2026: zone formed time fixed to real UTC; v3, 17 Dec 2026: a
 second, blind picture cut at the entry for zone grading)."""
@@ -50,7 +50,8 @@ REVIEW_SECONDS = 300.0
 MAX_TRIES = 3
 # How much chart before the entry, at most (the zone may be older).
 LOOKBACK = {"M1": timedelta(hours=3), "M5": timedelta(hours=12)}
-LEAD_BARS = 25            # candles shown before the zone formed
+LEAD_BARS = 20            # candles shown before the zone formed (18 Dec 2026: was 25)
+TAIL_BARS = 15            # candles shown after the close (the 30 min after-close stats still use all of it)
 LOCAL_DIR = Path(__file__).resolve().parents[2] / "logs" / "journal"
 """Where the laptop copies go (logs/ is git-ignored)."""
 
@@ -281,7 +282,8 @@ class TradeJournal:
         if len(window) < 5:
             raise ValueError(f"only {len(window)} candles for the chart")
         _, _, _, ema = h1_trend_at(m5, first, self.ema_period)
-        png = render(trade, window, ema)
+        shown = window[window.index <= pd.Timestamp(last + TAIL_BARS * bar)]
+        png = render(trade, shown, ema)
         info = summary(trade, window)
         info["v"] = VERSION
         day = pd.Timestamp(first).tz_convert("Europe/London").strftime("%Y-%m-%d")
