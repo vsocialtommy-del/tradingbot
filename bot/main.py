@@ -396,6 +396,10 @@ class BotLoopConfig:
     point). TP unchanged. 12-month replay (£50, FTMO prices): +£1,925 on
     1,015 trades, worst drawdown -£1,708, vs +£1,735 on 1,066, -£1,728.
     None = off. Claude FTMO (and its demo copy): 1.0."""
+    m1_min_leg_out: float | None = None
+    """M1 W / M zones only trade when the leg out of the base (the move that
+    made the zone) is at least this many zone heights (18 Dec 2026, Tommy:
+    "good moves out of the RBD / DBR"). None = off."""
     m1_sl_zone_pct: float | None = None
     """M1 W / M zones' SL this share of the zone past the far edge (17 Dec
     2026, Tommy: 1.0 = a whole zone height) instead of ``levels.sl_zone_pct``
@@ -2458,6 +2462,23 @@ class Bot:
         return compute_levels(zone, df, replace(self.config.levels, sl_zone_pct=pct,
                                                 swing_adjust=False))
 
+    def _m1_weak_leg_out(self, zone: ValidatedZone, timeframe: str | None,
+                         is_flipped_retrade: bool = False) -> float | None:
+        """The leg out in zone heights when an M1 W / M zone's is below
+        ``m1_min_leg_out`` (so it shouldn't trade), else None."""
+        if self.config.m1_min_leg_out is None or is_flipped_retrade:
+            return None
+        if (timeframe or self.config.ohlc_timeframe) != "M1":
+            return None
+        if self._fvg_levels_for(zone) is not None:
+            return None
+        leg = getattr(getattr(zone, "source_pattern", None), "impulse_after", None)
+        height = float(zone.top) - float(zone.bottom)
+        if leg is None or height <= 0:
+            return None
+        out = float(leg.range_size) / height
+        return out if out < self.config.m1_min_leg_out else None
+
     def _try_place_setup(
         self, zone: ValidatedZone, ohlc_df: pd.DataFrame, zone_id: UUID,
         *,
@@ -2510,6 +2531,15 @@ class Bot:
             )
             return False
         if zone_id in self._low_reward_zone_ids or zone_id in self._small_stop_zone_ids:
+            return False
+        weak_out = self._m1_weak_leg_out(zone, timeframe, is_flipped_retrade)
+        if weak_out is not None:
+            self._low_reward_zone_ids.add(zone_id)
+            logger.info(
+                f"new setup skipped: {zone.direction} M1 zone {zone.bottom:.2f}-"
+                f"{zone.top:.2f} leg out only {weak_out:.2f} zone heights "
+                f"(needs {self.config.m1_min_leg_out:g})"
+            )
             return False
         if (timeframe == "M5" and self.config.m5_clear_bos_frac
                 and not self._has_clear_bos(zone, ohlc_df, zone_id)):
