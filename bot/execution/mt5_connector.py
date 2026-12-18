@@ -149,13 +149,15 @@ class MT5Connector:
         self._connected = False
 
     @classmethod
-    def from_env(cls) -> MT5Connector:
-        """Build from ``MT5_LOGIN``, ``MT5_PASSWORD``, ``MT5_SERVER``, ``MT5_PATH``."""
+    def from_env(cls, magic: int | None = None) -> MT5Connector:
+        """Build from ``MT5_LOGIN``, ``MT5_PASSWORD``, ``MT5_SERVER``, ``MT5_PATH``.
+        ``magic``: a different order tag (Fendi mode uses its own)."""
         return cls(
             login=int(os.environ["MT5_LOGIN"]),
             password=os.environ["MT5_PASSWORD"],
             server=os.environ["MT5_SERVER"],
             path=os.environ.get("MT5_PATH") or None,
+            **({"magic": magic} if magic is not None else {}),
         )
 
     # ------------------------------------------------------------------

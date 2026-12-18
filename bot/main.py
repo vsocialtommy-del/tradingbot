@@ -4003,6 +4003,13 @@ def main() -> None:
         )
     except Exception:
         logger.warning("could not open the log file; logging to the window only")
+    # 18 Dec 2026 (Tommy): the M5 slot (CLAUDE DEMO) trades Fendi's
+    # non-risky Telegram signals instead of copying Claude FTMO. M5_MODE=claude
+    # in .env brings the Claude FTMO copy back.
+    if args.bot == "m5" and os.environ.get("M5_MODE", "fendi").strip().lower() == "fendi":
+        from bot.fendi.run import run as run_fendi
+        run_fendi()
+        return
     bot = Bot(
         mt5=MT5Connector.from_env(),
         supabase=SupabaseLogger.from_env(),

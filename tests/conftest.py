@@ -101,3 +101,14 @@ if "supabase" not in sys.modules:
     supabase_stub.Client = _StubClient
     supabase_stub.create_client = _create_client
     sys.modules["supabase"] = supabase_stub
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _m5_slot_claude_copy_in_tests(monkeypatch):
+    """Since 18 Dec 2026 the M5 slot defaults to Fendi mode on the live
+    laptop. Tests that start main() for the M5 slot test the Claude copy /
+    plain M5 bot, so they get M5_MODE=claude unless they change it."""
+    monkeypatch.setenv("M5_MODE", "claude")
