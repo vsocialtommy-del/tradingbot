@@ -321,6 +321,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # entry instead of the BOS. 12-month replay, M5 only,
                           # £100, FTMO prices: +£2,594 vs +£768.
                           m5_tp_r=2.0,
+                          # 18 Dec 2026 (Tommy): M1 zones need a leg out of
+                          # the base of 1.5+ zone heights. 12-month replay on
+                          # FTMO candles: M1 276 trades +£1,281 (66.7% win)
+                          # vs 431 +£861; better in 4 of 5 quarters.
+                          m1_min_leg_out=1.5,
                           # 17 Dec 2026: M1 SL at a whole zone height (PR #168)
                           # taken back out the same evening: on FTMO's own
                           # candles it lost more (M1 -£1,253 vs -£409 at 30%).
