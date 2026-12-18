@@ -7,7 +7,7 @@ import queue
 import signal
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from loguru import logger
 
@@ -18,6 +18,39 @@ from bot.fendi.trader import FENDI_MAGIC, RISK_GBP, FendiTrader
 
 
 LABEL = "Golden Results Signal"   # the name on the dashboard (Tommy, 18 Dec 2026)
+# The demo's calendar starts fresh from when Fendi mode went live (Tommy,
+# 18 Dec 2026). The CLAUDE DEMO trades before it stay in the database.
+CALENDAR_FROM = "2026-12-18T18:15:00+00:00"
+
+
+def _broker_offset(mt5) -> timedelta | None:
+    """Broker server clock minus UTC, from the latest tick (MT5 gives server
+    time). None when the market is shut and the tick is stale."""
+    try:
+        tick = mt5.get_current_price(SYMBOL)["time"]
+    except Exception:  # noqa: BLE001
+        return None
+    diff = (tick - datetime.now(timezone.utc)).total_seconds()
+    hours = round(diff / 3600)
+    if abs(diff - hours * 3600) > 120:
+        return None
+    return timedelta(hours=hours)
+
+
+def _closed_rows(mt5, offset: timedelta) -> list[dict]:
+    """Fendi trades closed in the last 2 days, for the calendar. Both entries
+    of one signal count as one trade (setup_key = his message id)."""
+    from bot.dashboard.bridge import build_closed_trades
+    from bot.fendi.trader import FENDI_MAGIC
+    now = datetime.now(timezone.utc)
+    deals = mt5.get_deals(now - timedelta(days=2) + offset, now + timedelta(days=1))
+    known: dict[int, str] = {}
+    for d in deals:
+        c = d.get("comment") or ""
+        if d.get("magic") == FENDI_MAGIC and c.startswith("fendi:") and d.get("position_id"):
+            known[int(d["position_id"])] = "fendi" + c.split(":")[1]
+    return build_closed_trades(deals, bot="M5", magic=FENDI_MAGIC,
+                               server_offset=offset, known=known)
 
 
 def _dashboard():
@@ -35,6 +68,7 @@ def _dashboard():
 def _status(mt5, trader, listener_on: bool, started: datetime, risk: float) -> dict:
     data: dict = {
         "bot": "M5", "label": LABEL, "mode": "fendi", "timeframe": "Telegram",
+        "calendar_from": CALENDAR_FROM,
         "started_at": started.isoformat(), "pid": os.getpid(), "trading_enabled": True,
         "fendi": {
             "telegram": listener_on,
@@ -82,6 +116,8 @@ def run() -> None:
     dash = _dashboard()
     started = datetime.now(timezone.utc)
     last_status = 0.0
+    last_sync = 0.0
+    offset: timedelta | None = None
     events: queue.Queue = queue.Queue()
     listener: Listener | None = None
     retry_at = 0.0
@@ -124,6 +160,16 @@ def run() -> None:
                 dash.write_status(_status(mt5, trader, on, started, risk), datetime.now(timezone.utc))
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"fendi: dashboard status failed ({exc})")
+        if dash is not None and now - last_sync >= 60:
+            last_sync = now
+            try:
+                offset = _broker_offset(mt5) or offset
+                if offset is not None:
+                    login = getattr(mt5, "_login", None)
+                    dash.sync_trades(_closed_rows(mt5, offset),
+                                     account=login if isinstance(login, int) else None)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"fendi: calendar sync failed ({exc}); trading not affected")
         if now - last_beat >= 600:
             last_beat = now
             open_ = sum(1 for v in trader.live.values() if not v.done)

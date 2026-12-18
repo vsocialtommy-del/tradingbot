@@ -241,3 +241,39 @@ def test_dashboard_status_named_golden_results_signal():
     assert LABEL == "Golden Results Signal" and d["label"] == LABEL and d["bot"] == "M5"
     assert d["fendi"]["telegram"] is True and d["account"]["login"] == 5058387501
     assert d["spread"] == 0.3
+
+
+def test_calendar_fresh_from_fendi_start_and_one_signal_one_trade():
+    from unittest.mock import MagicMock
+
+    from bot.fendi.run import CALENDAR_FROM, _closed_rows, _status
+    from bot.fendi.trader import FENDI_MAGIC
+    d = _status(MagicMock(), FendiTrader(MagicMock(), None), True, NOW, 100.0)
+    assert d["calendar_from"] == CALENDAR_FROM == "2026-12-18T18:15:00+00:00"
+
+    t0 = int(datetime(2026, 12, 19, 10, 0, tzinfo=timezone.utc).timestamp()) + 7200   # server time
+    def deal(pos, entry, magic, comment, profit=0.0, vol=0.01):
+        return {"position_id": pos, "entry": entry, "magic": magic, "comment": comment,
+                "time": t0 + (60 if entry else 0), "volume": vol, "price": 4300.0,
+                "type": 1, "profit": profit, "commission": 0.0, "swap": 0.0, "fee": 0.0}
+    mt5 = MagicMock()
+    mt5.get_deals.return_value = [
+        deal(11, 0, FENDI_MAGIC, "fendi:555:top"), deal(11, 1, 0, "", 5.0),
+        deal(12, 0, FENDI_MAGIC, "fendi:555:20", vol=0.14), deal(12, 1, 0, "", 60.0, 0.14),
+        deal(13, 0, 234567, "bot s=abcdef12"), deal(13, 1, 0, "", -40.0),   # not Fendi
+    ]
+    rows = _closed_rows(mt5, timedelta(hours=2))
+    assert {r["position_id"] for r in rows} == {11, 12}
+    assert {r["setup_key"] for r in rows} == {"fendi555"} and {r["bot"] for r in rows} == {"M5"}
+    assert rows[0]["close_time"].startswith("2026-12-19T10:01")
+
+
+def test_broker_offset_from_tick():
+    from unittest.mock import MagicMock
+
+    from bot.fendi.run import _broker_offset
+    mt5 = MagicMock()
+    mt5.get_current_price.return_value = {"time": datetime.now(timezone.utc) + timedelta(hours=2, seconds=3)}
+    assert _broker_offset(mt5) == timedelta(hours=2)
+    mt5.get_current_price.return_value = {"time": datetime.now(timezone.utc) - timedelta(hours=40, minutes=17)}
+    assert _broker_offset(mt5) is None                      # market shut, stale tick
