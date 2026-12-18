@@ -196,10 +196,12 @@ def render(t: ChartTrade, candles: pd.DataFrame, h1_ema: pd.Series | None = None
 
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-    fig = Figure(figsize=(9, 11.5), dpi=120, facecolor=BG)
+    # Tall like Tommy's MT5 phone view (18 Dec 2026): candles get most of
+    # the height so moves in and out of the zone look as steep as on MT5.
+    fig = Figure(figsize=(9, 16), dpi=120, facecolor=BG)
     canvas = FigureCanvasAgg(fig)
-    gs = fig.add_gridspec(4, 1, height_ratios=[1.15, 5.2, 2.0, 1.75], hspace=0.12,
-                          left=0.085, right=0.84, top=0.985, bottom=0.02)
+    gs = fig.add_gridspec(4, 1, height_ratios=[1.25, 9.0, 1.6, 1.6], hspace=0.08,
+                          left=0.085, right=0.84, top=0.99, bottom=0.015)
     head = fig.add_subplot(gs[0])
     ax = fig.add_subplot(gs[1])
     lx = fig.add_subplot(gs[2], sharex=ax)
@@ -213,22 +215,22 @@ def render(t: ChartTrade, candles: pd.DataFrame, h1_ema: pd.Series | None = None
     trend_txt = f"H1 {trend}" if t.h1_state else trend
     trend_col = UP if t.h1_state == "UPTREND" else DOWN if t.h1_state == "DOWNTREND" else MUTED
     acct = f"  ·  #{t.account}" if t.account else ""
-    head.text(0.0, 0.97, f"{t.bot_label}{acct}  ·  {t.kind}", color=GOLD, fontsize=11,
+    head.text(0.0, 0.99, f"{t.bot_label}{acct}  ·  {t.kind}", color=GOLD, fontsize=11,
               fontweight="bold", va="top", transform=head.transAxes)
-    head.text(1.19, 0.97, _money(t.profit) + ("  WIN" if win else "  LOSS" if loss else "  BREAKEVEN"),
+    head.text(1.19, 0.99, _money(t.profit) + ("  WIN" if win else "  LOSS" if loss else "  BREAKEVEN"),
               color=UP if win else DOWN if loss else MUTED, fontsize=15, fontweight="bold",
               va="top", ha="right", transform=head.transAxes)
     x0 = 0.0
     renderer = canvas.get_renderer()
     for txt, col in ((t.direction, side), ("  ·  ", MUTED), (f"{t.tf} ZONE", GOLD), ("  ·  ", MUTED),
                      (trend_txt, trend_col)):
-        tt = head.text(x0, 0.62, txt, color=col, fontsize=17, fontweight="bold", va="top",
+        tt = head.text(x0, 0.70, txt, color=col, fontsize=17, fontweight="bold", va="top",
                        transform=head.transAxes)
         x0 += tt.get_window_extent(renderer).width / head.get_window_extent(renderer).width
     o, cl = _uk(t.opened), _uk(t.closed)
     mins = (t.closed - t.opened).total_seconds() / 60
     dur = f"{mins:.0f} min" if mins < 120 else f"{mins / 60:.1f} h"
-    head.text(0.0, 0.30, f"{o:%a %d %b %Y}  ·  opened {o:%H:%M}  ·  closed {cl:%H:%M} UK  ·  {dur}",
+    head.text(0.0, 0.43, f"{o:%a %d %b %Y}  ·  opened {o:%H:%M}  ·  closed {cl:%H:%M} UK  ·  {dur}",
               color=WHITE, fontsize=10, va="top", transform=head.transAxes)
     bits = []
     entry = t.entry if t.entry is not None else t.layers[0].open_price
@@ -243,7 +245,10 @@ def render(t: ChartTrade, candles: pd.DataFrame, h1_ema: pd.Series | None = None
             bits.append(f"R:R {rew / abs(entry - t.sl):.2f}")
     if t.h1_close is not None and t.h1_ema is not None:
         bits.append(f"H1 close {t.h1_close:.1f} vs 50 EMA {t.h1_ema:.1f}")
-    head.text(0.0, 0.08, "  ·  ".join(bits), color=MUTED, fontsize=8.6, va="top",
+    # two lines so nothing runs off the right edge
+    head.text(0.0, 0.23, "  ·  ".join(bits[:3]), color=MUTED, fontsize=8.6, va="top",
+              transform=head.transAxes)
+    head.text(0.0, 0.08, "  ·  ".join(bits[3:]), color=MUTED, fontsize=8.6, va="top",
               transform=head.transAxes)
 
     # ---- candles ------------------------------------------------------------
@@ -412,10 +417,10 @@ def render_blind(t: ChartTrade, candles: pd.DataFrame, h1_ema: pd.Series | None 
 
     buy = t.direction == "BUY"
     side = UP if buy else DOWN
-    fig = Figure(figsize=(9, 9.5), dpi=120, facecolor=BG)
+    fig = Figure(figsize=(9, 14), dpi=120, facecolor=BG)     # tall like MT5 (18 Dec 2026)
     FigureCanvasAgg(fig)
-    gs = fig.add_gridspec(3, 1, height_ratios=[0.8, 5.2, 2.0], hspace=0.12,
-                          left=0.085, right=0.84, top=0.985, bottom=0.03)
+    gs = fig.add_gridspec(3, 1, height_ratios=[0.8, 9.0, 1.6], hspace=0.08,
+                          left=0.085, right=0.84, top=0.99, bottom=0.02)
     head, ax, lx = fig.add_subplot(gs[0]), fig.add_subplot(gs[1]), None
     lx = fig.add_subplot(gs[2], sharex=ax)
     head.axis("off")
