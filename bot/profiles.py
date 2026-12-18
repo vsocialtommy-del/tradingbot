@@ -33,6 +33,7 @@ everything at TP1.
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -326,6 +327,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # FTMO candles: M1 276 trades +£1,281 (66.7% win)
                           # vs 431 +£861; better in 4 of 5 quarters.
                           m1_min_leg_out=1.5,
+                          # 18 Dec 2026 (Tommy): M1 zones paused, M5 zones only.
+                          # 12-month replay: M5 +£2,798 on 63 trades (~0.44R a
+                          # trade) vs M1 +£1,281 on 276 (~0.09R), too thin to
+                          # survive live costs. PLAN_M1=on in .env turns them on.
+                          m1_zones_paused=os.environ.get("PLAN_M1", "off").strip().lower() != "on",
                           # 17 Dec 2026: M1 SL at a whole zone height (PR #168)
                           # taken back out the same evening: on FTMO's own
                           # candles it lost more (M1 -£1,253 vs -£409 at 30%).
