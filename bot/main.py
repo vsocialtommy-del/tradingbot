@@ -397,6 +397,9 @@ class BotLoopConfig:
     1,015 trades, worst drawdown -£1,708, vs +£1,735 on 1,066, -£1,728.
     None = off. Claude FTMO (and its demo copy): 1.0."""
     m1_min_leg_out: float | None = None
+    # 18 Dec 2026 (Tommy): M1 zones paused on Claude FTMO, M5 zones only.
+    # PLAN_M1=on in the .env brings them back.
+    m1_zones_paused: bool = False
     """M1 W / M zones only trade when the leg out of the base (the move that
     made the zone) is at least this many zone heights (18 Dec 2026, Tommy:
     "good moves out of the RBD / DBR"). None = off."""
@@ -688,7 +691,8 @@ class Bot:
         if self.config.plan is not None:
             pc = self.config.plan
             logger.info(
-                f"Claude's plan ON: M1 zones ({self.config.ohlc_count} M1 bars) + M5 zones "
+                f"Claude's plan ON: M1 zones "
+                f"{'PAUSED (M5 only)' if self.config.m1_zones_paused else f'({self.config.ohlc_count} M1 bars)'} + M5 zones "
                 f"({pc.m5_ohlc_count} M5 bars); M5 runner "
                 f"{(1 - pc.m5_entries.runner_keep_frac) * 100:.0f}/{pc.m5_entries.runner_keep_frac * 100:.0f} "
                 f"{pc.m5_entries.runner_trail_points:g} pt trail; one trade at a time"
@@ -2531,6 +2535,14 @@ class Bot:
             )
             return False
         if zone_id in self._low_reward_zone_ids or zone_id in self._small_stop_zone_ids:
+            return False
+        if self.config.m1_zones_paused and timeframe == "M1":
+            if zone_id not in self._low_reward_zone_ids:
+                self._low_reward_zone_ids.add(zone_id)
+                logger.info(
+                    f"new setup skipped: {zone.direction} M1 zone {zone.bottom:.2f}-"
+                    f"{zone.top:.2f} (M1 zones paused, M5 only)"
+                )
             return False
         weak_out = self._m1_weak_leg_out(zone, timeframe, is_flipped_retrade)
         if weak_out is not None:
