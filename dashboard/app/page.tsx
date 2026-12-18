@@ -16,6 +16,7 @@ type Position = {
   sl: number | null; tp: number | null; profit: number;
 };
 type StatusData = {
+  label?: string; mode?: string;
   bot?: string; timeframe?: string; version?: string | null; started_at?: string;
   trading_enabled?: boolean; bid?: number; ask?: number; spread?: number;
   settings?: { risk: string; risk_is_pct: boolean; max_losses: number; max_loss_streak?: number | null; from_dashboard: boolean; runner: string };
@@ -60,8 +61,12 @@ const TZ = "Europe/London";
 // 19 Nov 2026: the M1 bot running Claude's plan shows as "CLAUDE FTMO".
 // 10 Dec 2026: the M5 slot runs the same copy on the demo account, so it
 // shows as "CLAUDE DEMO" to tell the two apart.
+// 18 Dec 2026: the M5 slot trades Fendi's signals and sends its own name
+// ("Golden Results Signal") with its status.
 const botName = (b: BotRow) =>
-  b.status?.data?.plan ? (b.bot === "M5" ? "CLAUDE DEMO" : "CLAUDE FTMO") : `${b.bot} BOT`;
+  b.status?.data?.label
+    ? b.status.data.label.toUpperCase()
+    : b.status?.data?.plan ? (b.bot === "M5" ? "CLAUDE DEMO" : "CLAUDE FTMO") : `${b.bot} BOT`;
 const sym = (cur?: string) => (cur === "USD" ? "$" : cur === "EUR" ? "€" : "£");
 const money = (v: number, cur?: string, dp = 0) =>
   `${v < 0 ? "−" : ""}${sym(cur)}${Math.abs(v).toLocaleString("en-GB", { minimumFractionDigits: dp, maximumFractionDigits: dp })}`;

@@ -227,3 +227,17 @@ def test_m1_slot_never_fendi(mocker, monkeypatch):
     src = __import__("inspect").getsource(main_mod.main)
     assert 'args.bot == "m5" and os.environ.get("M5_MODE", "fendi")' in src
     assert fendi_run.FENDI_MAGIC != main_mod.MT5Connector.__init__.__defaults__[1]
+
+
+def test_dashboard_status_named_golden_results_signal():
+    from unittest.mock import MagicMock
+
+    from bot.fendi.run import LABEL, _status
+    mt5 = MagicMock()
+    mt5.get_current_price.return_value = {"bid": 4300.0, "ask": 4300.3}
+    mt5.get_account_info.return_value = {"login": 5058387501, "balance": 10000, "equity": 10010}
+    tr = FendiTrader(MagicMock(), None)
+    d = _status(mt5, tr, True, NOW, 100.0)
+    assert LABEL == "Golden Results Signal" and d["label"] == LABEL and d["bot"] == "M5"
+    assert d["fendi"]["telegram"] is True and d["account"]["login"] == 5058387501
+    assert d["spread"] == 0.3

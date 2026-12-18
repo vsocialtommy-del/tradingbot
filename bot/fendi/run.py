@@ -12,8 +12,51 @@ from datetime import datetime, timezone
 from loguru import logger
 
 from bot.execution.mt5_connector import MT5Connector
+from bot.fendi.trader import SYMBOL
 from bot.fendi.telegram import FOLDER, Listener
 from bot.fendi.trader import FENDI_MAGIC, RISK_GBP, FendiTrader
+
+
+LABEL = "Golden Results Signal"   # the name on the dashboard (Tommy, 18 Dec 2026)
+
+
+def _dashboard():
+    """The dashboard's status writer for the M5 slot, or None if Supabase
+    isn't set up (trading carries on either way)."""
+    try:
+        from bot.dashboard.bridge import DashboardBridge
+        from bot.logging.supabase_logger import SupabaseLogger
+        return DashboardBridge(SupabaseLogger.from_env(), "M5")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"fendi: no dashboard status ({exc}); trading not affected")
+        return None
+
+
+def _status(mt5, trader, listener_on: bool, started: datetime, risk: float) -> dict:
+    data: dict = {
+        "bot": "M5", "label": LABEL, "mode": "fendi", "timeframe": "Telegram",
+        "started_at": started.isoformat(), "pid": os.getpid(), "trading_enabled": True,
+        "fendi": {
+            "telegram": listener_on,
+            "live_signals": sum(1 for v in trader.live.values() if not v.done),
+            "last_message": trader.last_msg_id, "risk": risk,
+        },
+    }
+    try:
+        px = mt5.get_current_price(SYMBOL)
+        data.update(bid=round(px["bid"], 2), ask=round(px["ask"], 2),
+                    spread=round(px["ask"] - px["bid"], 2))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        a = mt5.get_account_info()
+        data["account"] = {"login": a.get("login"), "server": a.get("server"),
+                           "currency": a.get("currency"),
+                           "balance": round(float(a.get("balance", 0.0)), 2),
+                           "equity": round(float(a.get("equity", 0.0)), 2)}
+    except Exception:  # noqa: BLE001
+        data["account"] = None
+    return data
 
 
 def run() -> None:
@@ -36,6 +79,9 @@ def run() -> None:
                 f"0.01 at his zone top + the rest of £{risk:g} 20% in (one visit only), "
                 f"out on an M5 open+close past his SL (backup SL 10 pts past it), "
                 f"TP his TP1 (TP open: 4 pts), SL to BE at his first message if in profit")
+    dash = _dashboard()
+    started = datetime.now(timezone.utc)
+    last_status = 0.0
     events: queue.Queue = queue.Queue()
     listener: Listener | None = None
     retry_at = 0.0
@@ -71,6 +117,13 @@ def run() -> None:
                     mt5.connect()
                 except Exception:  # noqa: BLE001
                     pass
+        if dash is not None and now - last_status >= 30:
+            last_status = now
+            try:
+                on = bool(listener and listener.is_alive())
+                dash.write_status(_status(mt5, trader, on, started, risk), datetime.now(timezone.utc))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"fendi: dashboard status failed ({exc})")
         if now - last_beat >= 600:
             last_beat = now
             open_ = sum(1 for v in trader.live.values() if not v.done)
