@@ -403,6 +403,13 @@ class BotLoopConfig:
     """M1 W / M zones only trade when the leg out of the base (the move that
     made the zone) is at least this many zone heights (18 Dec 2026, Tommy:
     "good moves out of the RBD / DBR"). None = off."""
+    m5_sl_zone_pct: float | None = None
+    """M5 W / M zones' SL at least this share of the zone past the far edge
+    (20 Dec 2026, Tommy: 0.40) instead of 30%. A swing push that already
+    puts the stop further out is kept. The TP stays where the normal (30%)
+    stop puts it (``m5_tp_r`` x the normal stop distance), and the minimum
+    stop / reward checks use the normal stop too, so the same zones trade
+    at the same TP; only the stop (and so the lot size) changes. None = off."""
     m1_sl_zone_pct: float | None = None
     """M1 W / M zones' SL this share of the zone past the far edge (17 Dec
     2026, Tommy: 1.0 = a whole zone height) instead of ``levels.sl_zone_pct``
@@ -2453,6 +2460,21 @@ class Bot:
         self._clear_bos[zone_id] = (level, df.index[-1])
         return False
 
+    def _m5_wide_sl(self, zone: ValidatedZone, levels: TradeLevels,
+                    timeframe: str | None) -> float | None:
+        """The wider M5 stop (``m5_sl_zone_pct`` past the far edge, never
+        closer than ``levels.sl``), or None when off / not an M5 zone / it
+        wouldn't move the stop."""
+        pct = self.config.m5_sl_zone_pct
+        if pct is None or (timeframe or self.config.ohlc_timeframe) != "M5":
+            return None
+        h = float(zone.top) - float(zone.bottom)
+        if zone.direction == "BUY":
+            sl = round(min(float(zone.bottom) - pct * h, float(levels.sl)), 2)
+        else:
+            sl = round(max(float(zone.top) + pct * h, float(levels.sl)), 2)
+        return None if sl == float(levels.sl) else sl
+
     def _m1_wide_levels(self, zone: ValidatedZone, df: pd.DataFrame,
                         timeframe: str | None) -> TradeLevels | None:
         """Levels with the M1 SL ``m1_sl_zone_pct`` past the zone, or None
@@ -2737,6 +2759,14 @@ class Bot:
                     f"{levels.sl:.2f} -> {wide.sl:.2f}"
                 )
                 levels = wide
+            wide5 = self._m5_wide_sl(zone, levels, timeframe)
+            if wide5 is not None:
+                check_sl = levels.sl
+                logger.info(
+                    f"M5 SL at {self.config.m5_sl_zone_pct:.0%} of the zone: "
+                    f"{levels.sl:.2f} -> {wide5:.2f} (TP stays at the {levels.sl:.2f} stop's)"
+                )
+                levels = replace(levels, sl=wide5)
         if levels is not None:
             sl_price = levels.sl
             entry_price = levels.entry
@@ -2842,7 +2872,9 @@ class Bot:
         # take TP1 at ``m5_tp_r`` x the SL distance from the entry.
         if (self.config.m5_tp_r and fvg_levels is None
                 and (timeframe or self.config.ohlc_timeframe) == "M5"):
-            risk_pts = abs(float(entry_price) - float(sl_price))
+            # The normal stop's distance (check_sl when the M5 stop is wider,
+            # 20 Dec 2026), so a wider stop doesn't push the TP further out.
+            risk_pts = abs(float(entry_price) - float(sl_price if check_sl is None else check_sl))
             d = 1 if zone.direction == "BUY" else -1
             new_tp = round(float(entry_price) + d * self.config.m5_tp_r * risk_pts, 2)
             logger.info(
