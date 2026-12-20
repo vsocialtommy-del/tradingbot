@@ -100,3 +100,18 @@ def test_terminal_not_open_is_reported(tmp_path, monkeypatch) -> None:
 
 def test_missing_env_file_is_skipped(tmp_path) -> None:
     assert "not found" in ec.export_slot("m1", 10, ["M1"], root=tmp_path, out_dir=tmp_path)[0]
+
+
+def test_eurusd_h1_export(tmp_path, monkeypatch) -> None:
+    """20 Dec 2026: other symbols, for the EURUSD H1 backtest."""
+    (tmp_path / ".env.m1").write_text("MT5_PATH=C:/MT5 M1/terminal64.exe\n")
+    fake = FakeMT5()
+    fake.TIMEFRAME_H1 = 16385
+    seen = []
+    fake.copy_rates_range = lambda symbol, tf, a, b: (seen.append((symbol, tf)), _rates(int(a.timestamp()) // 60 * 60, 2))[1]
+    fake.symbol_info = lambda s: SimpleNamespace(digits=5)
+    monkeypatch.setattr(ec, "mt5", fake)
+    lines = ec.export_slot("m1", 30, ["H1"], root=tmp_path, out_dir=tmp_path / "out", symbol="EURUSD")
+    assert (tmp_path / "out" / "M1" / "540334604" / "EURUSD_H1.csv").exists()
+    assert seen and all(s == ("EURUSD", 16385) for s in seen)
+    assert "EURUSD_H1.csv" in lines[0]

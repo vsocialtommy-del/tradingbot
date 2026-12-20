@@ -9,6 +9,7 @@ backtest already reads (:func:`bot.backtest.replay.market.load_mt5_bars`):
 
     python -m bot.data.export_candles               # both, last 400 days
     python -m bot.data.export_candles --days 60 --bot m1
+    python -m bot.data.export_candles --symbol EURUSD --tf H1 --days 1100 --bot m1
 
 Read only: it attaches to the terminal that is already open (no log in, no
 password used), reads candles and lets go. It places, changes and closes
@@ -76,7 +77,7 @@ def read_rates(symbol: str, timeframe: int, start: datetime, end: datetime) -> n
 
 
 def export_slot(slot: str, days: int, timeframes: list[str], root: Path = ROOT,
-                out_dir: Path = OUT_DIR) -> list[str]:
+                out_dir: Path = OUT_DIR, symbol: str = SYMBOL) -> list[str]:
     """Save one bot's candles. Returns the lines to print."""
     from dotenv import dotenv_values
 
@@ -94,16 +95,18 @@ def export_slot(slot: str, days: int, timeframes: list[str], root: Path = ROOT,
         info = mt5.account_info()
         if info is None:
             return [f"{name} ({label}): MT5 is open but not logged in"]
-        mt5.symbol_select(SYMBOL, True)
-        sym = mt5.symbol_info(SYMBOL)
+        mt5.symbol_select(symbol, True)
+        sym = mt5.symbol_info(symbol)
+        if sym is None:
+            return [f"{name} ({label}): {symbol} isn't available in this MT5"]
         digits = int(getattr(sym, "digits", 2) or 2)
         end = datetime.now(timezone.utc) + timedelta(days=1)
         start = end - timedelta(days=days + 1)
         folder = out_dir / name / str(info.login)
         folder.mkdir(parents=True, exist_ok=True)
         for tf in timeframes:
-            rates = read_rates(SYMBOL, getattr(mt5, f"TIMEFRAME_{tf}"), start, end)
-            file = folder / f"{SYMBOL}_{tf}.csv"
+            rates = read_rates(symbol, getattr(mt5, f"TIMEFRAME_{tf}"), start, end)
+            file = folder / f"{symbol}_{tf}.csv"
             file.write_text(to_mt5_export(rates, digits), encoding="utf-8")
             if not len(rates):
                 out.append(f"{name} ({label}) {tf}: no candles came back from MT5")
@@ -126,9 +129,11 @@ def main() -> None:
     ap.add_argument("--days", type=int, default=400)
     ap.add_argument("--bot", choices=["m1", "m5", "both"], default="both")
     ap.add_argument("--tf", nargs="+", default=["M1", "M5"], choices=["M1", "M5", "M15", "H1"])
+    # 20 Dec 2026: other symbols too (EURUSD for the H1 backtest).
+    ap.add_argument("--symbol", default=SYMBOL)
     args = ap.parse_args()
     for slot in (["m1", "m5"] if args.bot == "both" else [args.bot]):
-        for line in export_slot(slot, args.days, args.tf):
+        for line in export_slot(slot, args.days, args.tf, symbol=args.symbol.upper()):
             print(line)
 
 
