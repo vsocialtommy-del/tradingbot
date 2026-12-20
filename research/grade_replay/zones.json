@@ -1,0 +1,428 @@
+[
+ {
+  "key": "ee000001",
+  "file": "2026-01-06_ee000001_blind.png",
+  "opened_at": "2026-01-06T15:37:39.176471+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000002",
+  "file": "2026-01-14_ee000002_blind.png",
+  "opened_at": "2026-01-14T09:41:24.705882+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000003",
+  "file": "2026-01-14_ee000003_blind.png",
+  "opened_at": "2026-01-14T23:18:34.153846+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000004",
+  "file": "2026-01-16_ee000004_blind.png",
+  "opened_at": "2026-01-16T05:51:29.454545+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000005",
+  "file": "2026-01-20_ee000005_blind.png",
+  "opened_at": "2026-01-20T15:24:41.584158+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000006",
+  "file": "2026-01-20_ee000006_blind.png",
+  "opened_at": "2026-01-20T19:29:26.938776+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000007",
+  "file": "2026-01-23_ee000007_blind.png",
+  "opened_at": "2026-01-23T01:02:25.103448+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000008",
+  "file": "2026-01-30_ee000008_blind.png",
+  "opened_at": "2026-01-30T10:58:34.247788+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000009",
+  "file": "2026-01-30_ee000009_blind.png",
+  "opened_at": "2026-01-30T15:36:20.108108+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00000a",
+  "file": "2026-02-02_ee00000a_blind.png",
+  "opened_at": "2026-02-02T12:46:29.102990+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00000b",
+  "file": "2026-02-03_ee00000b_blind.png",
+  "opened_at": "2026-02-03T04:04:16.167665+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00000c",
+  "file": "2026-02-11_ee00000c_blind.png",
+  "opened_at": "2026-02-11T00:16:55.037594+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00000d",
+  "file": "2026-02-11_ee00000d_blind.png",
+  "opened_at": "2026-02-11T05:50:45+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00000e",
+  "file": "2026-02-12_ee00000e_blind.png",
+  "opened_at": "2026-02-12T10:11:56+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00000f",
+  "file": "2026-02-17_ee00000f_blind.png",
+  "opened_at": "2026-02-17T16:06:55.172414+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000010",
+  "file": "2026-02-20_ee000010_blind.png",
+  "opened_at": "2026-02-20T01:27:45.132743+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000011",
+  "file": "2026-02-24_ee000011_blind.png",
+  "opened_at": "2026-02-24T01:16:31.092077+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000012",
+  "file": "2026-02-24_ee000012_blind.png",
+  "opened_at": "2026-02-24T15:45:20+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000013",
+  "file": "2026-02-25_ee000013_blind.png",
+  "opened_at": "2026-02-25T00:45:17.575758+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000014",
+  "file": "2026-02-26_ee000014_blind.png",
+  "opened_at": "2026-02-26T15:45:42.051282+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000015",
+  "file": "2026-03-13_ee000015_blind.png",
+  "opened_at": "2026-03-13T08:38:34.883721+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000016",
+  "file": "2026-03-24_ee000016_blind.png",
+  "opened_at": "2026-03-24T18:33:01.061947+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000017",
+  "file": "2026-03-30_ee000017_blind.png",
+  "opened_at": "2026-03-30T09:17:38.108108+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000018",
+  "file": "2026-04-12_ee000018_blind.png",
+  "opened_at": "2026-04-12T22:09:39.193548+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000019",
+  "file": "2026-04-16_ee000019_blind.png",
+  "opened_at": "2026-04-16T16:33:16.171875+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00001a",
+  "file": "2026-04-20_ee00001a_blind.png",
+  "opened_at": "2026-04-20T14:10:40+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00001b",
+  "file": "2026-04-30_ee00001b_blind.png",
+  "opened_at": "2026-04-29T23:48:03.750000+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00001c",
+  "file": "2026-05-04_ee00001c_blind.png",
+  "opened_at": "2026-05-04T01:30:12.328767+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00001d",
+  "file": "2026-05-07_ee00001d_blind.png",
+  "opened_at": "2026-05-07T04:35:10.666667+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00001e",
+  "file": "2026-05-08_ee00001e_blind.png",
+  "opened_at": "2026-05-08T15:13:34.186047+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00001f",
+  "file": "2026-05-14_ee00001f_blind.png",
+  "opened_at": "2026-05-14T02:35:39.230769+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000020",
+  "file": "2026-05-14_ee000020_blind.png",
+  "opened_at": "2026-05-14T06:44:17.368421+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000021",
+  "file": "2026-05-15_ee000021_blind.png",
+  "opened_at": "2026-05-15T14:20:28.085106+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000022",
+  "file": "2026-05-20_ee000022_blind.png",
+  "opened_at": "2026-05-20T14:55:47.262570+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000023",
+  "file": "2026-05-27_ee000023_blind.png",
+  "opened_at": "2026-05-27T14:06:34.434783+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000024",
+  "file": "2026-05-28_ee000024_blind.png",
+  "opened_at": "2026-05-28T14:12:54.049587+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000025",
+  "file": "2026-06-08_ee000025_blind.png",
+  "opened_at": "2026-06-08T10:34:48+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000026",
+  "file": "2026-06-11_ee000026_blind.png",
+  "opened_at": "2026-06-11T17:41:53.012048+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000027",
+  "file": "2026-06-17_ee000027_blind.png",
+  "opened_at": "2026-06-17T18:00:29.018568+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000028",
+  "file": "2026-06-22_ee000028_blind.png",
+  "opened_at": "2026-06-22T22:31:39.130435+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000029",
+  "file": "2026-06-24_ee000029_blind.png",
+  "opened_at": "2026-06-24T09:18:43.018868+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00002a",
+  "file": "2026-08-11_ee00002a_blind.png",
+  "opened_at": "2026-08-11T07:40:27.042254+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00002b",
+  "file": "2026-08-13_ee00002b_blind.png",
+  "opened_at": "2026-08-13T16:30:33.191489+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00002c",
+  "file": "2026-08-17_ee00002c_blind.png",
+  "opened_at": "2026-08-17T00:11:28.173913+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00002d",
+  "file": "2026-08-18_ee00002d_blind.png",
+  "opened_at": "2026-08-18T01:43:44.210526+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00002e",
+  "file": "2026-08-18_ee00002e_blind.png",
+  "opened_at": "2026-08-18T01:47:37.130045+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00002f",
+  "file": "2026-09-01_ee00002f_blind.png",
+  "opened_at": "2026-09-01T08:05:23.181818+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000030",
+  "file": "2026-09-02_ee000030_blind.png",
+  "opened_at": "2026-09-02T04:08:55.789474+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000031",
+  "file": "2026-09-07_ee000031_blind.png",
+  "opened_at": "2026-09-07T05:31:13.529412+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000032",
+  "file": "2026-09-07_ee000032_blind.png",
+  "opened_at": "2026-09-07T14:47:35.257732+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000033",
+  "file": "2026-09-09_ee000033_blind.png",
+  "opened_at": "2026-09-09T15:02:59.002375+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000034",
+  "file": "2026-09-09_ee000034_blind.png",
+  "opened_at": "2026-09-09T18:56:38.223938+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000035",
+  "file": "2026-09-10_ee000035_blind.png",
+  "opened_at": "2026-09-10T06:22:02.086957+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000036",
+  "file": "2026-09-15_ee000036_blind.png",
+  "opened_at": "2026-09-15T15:55:48.260870+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000037",
+  "file": "2026-10-01_ee000037_blind.png",
+  "opened_at": "2026-10-01T17:30:26.040609+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000038",
+  "file": "2026-10-06_ee000038_blind.png",
+  "opened_at": "2026-10-06T08:01:42.222222+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000039",
+  "file": "2026-10-15_ee000039_blind.png",
+  "opened_at": "2026-10-15T00:45:22.025316+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00003a",
+  "file": "2026-10-21_ee00003a_blind.png",
+  "opened_at": "2026-10-21T14:27:33.461538+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00003b",
+  "file": "2026-10-28_ee00003b_blind.png",
+  "opened_at": "2026-10-28T18:56:28.135593+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee00003c",
+  "file": "2026-10-28_ee00003c_blind.png",
+  "opened_at": "2026-10-28T19:59:44+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00003d",
+  "file": "2026-10-29_ee00003d_blind.png",
+  "opened_at": "2026-10-29T08:56:33.055556+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00003e",
+  "file": "2026-10-29_ee00003e_blind.png",
+  "opened_at": "2026-10-29T19:28:38+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee00003f",
+  "file": "2026-11-05_ee00003f_blind.png",
+  "opened_at": "2026-11-05T07:25:39.310345+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000040",
+  "file": "2026-11-23_ee000040_blind.png",
+  "opened_at": "2026-11-23T23:48:25.063291+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000041",
+  "file": "2026-11-25_ee000041_blind.png",
+  "opened_at": "2026-11-25T00:56:39.545455+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000042",
+  "file": "2026-11-25_ee000042_blind.png",
+  "opened_at": "2026-11-25T17:20:38.067885+00:00",
+  "direction": "SELL"
+ },
+ {
+  "key": "ee000043",
+  "file": "2026-11-27_ee000043_blind.png",
+  "opened_at": "2026-11-27T00:50:29.662921+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000044",
+  "file": "2026-11-27_ee000044_blind.png",
+  "opened_at": "2026-11-27T03:12:43.928571+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000045",
+  "file": "2026-12-07_ee000045_blind.png",
+  "opened_at": "2026-12-07T11:57:33.913043+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000046",
+  "file": "2026-12-08_ee000046_blind.png",
+  "opened_at": "2026-12-08T21:37:36.666667+00:00",
+  "direction": "BUY"
+ },
+ {
+  "key": "ee000047",
+  "file": "2026-12-09_ee000047_blind.png",
+  "opened_at": "2026-12-09T19:01:47.011765+00:00",
+  "direction": "BUY"
+ }
+]
