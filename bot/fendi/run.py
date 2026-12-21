@@ -12,10 +12,8 @@ from datetime import datetime, timedelta, timezone
 from loguru import logger
 
 from bot.execution.mt5_connector import MT5Connector
-from bot.fendi.trader import SYMBOL
 from bot.fendi.telegram import FOLDER, Listener
-from bot.fendi.trader import FENDI_MAGIC, RISK_GBP, FendiTrader
-
+from bot.fendi.trader import FENDI_MAGIC, RISK_GBP, SYMBOL, FendiTrader
 
 LABEL = "Golden Results Signal"   # the name on the dashboard (Tommy, 18 Dec 2026)
 # The demo's calendar starts fresh from when Fendi mode went live (Tommy,
@@ -135,6 +133,9 @@ def run() -> None:
                 if ev[0] == "msg":
                     _, mid, text, when, reply_to = ev
                     trader.on_message(mid, text, when.astimezone(timezone.utc), reply_to)
+                elif ev[0] == "edit":
+                    _, mid, text, when, reply_to = ev
+                    trader.on_edit(mid, text, when.astimezone(timezone.utc), reply_to)
                 elif ev[0] == "ready":
                     logger.info(f"fendi: reading {ev[1]}")
                 else:

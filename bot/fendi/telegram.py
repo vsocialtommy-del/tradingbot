@@ -77,6 +77,13 @@ class Listener(threading.Thread):
             async def _new(ev) -> None:
                 self.out.put(_as_event(ev.message))
 
+            # 21 Dec 2026: he often edits the SL / TP into a signal later
+            @client.on(events.MessageEdited(chats=chat))
+            async def _edit(ev) -> None:
+                m = ev.message
+                _, mid, text, date, reply = _as_event(m)
+                self.out.put(("edit", mid, text, getattr(m, "edit_date", None) or date, reply))
+
             self.out.put(("ready", getattr(chat, "title", str(cid))))
             await client.run_until_disconnected()
 

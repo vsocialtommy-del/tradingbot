@@ -31,7 +31,7 @@ from typing import Any, Protocol
 
 from loguru import logger
 
-from bot.fendi.parse import Signal, parse_signal, reply_kind
+from bot.fendi.parse import Signal, levels_only, parse_levels, parse_signal, reply_kind
 
 SYMBOL = "XAUUSD"
 RISK_GBP = 100.0
@@ -83,6 +83,11 @@ class Live:
     done: bool = False
     last_bar: int = 0         # last M5 candle checked for the SL rule
     note: str = ""
+    # 21 Dec 2026: he often posts the zone first and the SL / TP later
+    top: float = 0.0
+    bottom: float = 0.0
+    sl_given: bool = True     # False: SL is the zone's far edge until his arrives
+    tp_given: bool = True     # False: TP is 4 pts past the zone until his arrives
 
     @property
     def d(self) -> int:
@@ -96,6 +101,7 @@ class FendiTrader:
     risk: float = RISK_GBP
     live: dict[int, Live] = field(default_factory=dict)
     last_msg_id: int = 0
+    seen: set[int] = field(default_factory=set)   # messages already read as a signal
 
     # ---- state -----------------------------------------------------------
     def load(self) -> None:
@@ -123,16 +129,116 @@ class FendiTrader:
         self.last_msg_id = msg_id
         try:
             if reply_to is not None and reply_to in self.live:
-                self._on_reply(self.live[reply_to], text)
+                lv = self.live[reply_to]
+                if levels_only(text):                     # "SL 3631 TP1 3645" as a reply
+                    self._update_levels(lv, *parse_levels(text), "his reply")
+                else:
+                    self._on_reply(lv, text)
             elif reply_to is None:
                 sig = parse_signal(text)
-                if sig is not None:
+                same = self._same_zone(sig) if sig is not None else None
+                if same is not None:                      # the zone again, now with levels
+                    self.seen.add(msg_id)
+                    self._update_levels(same, sig.sl if sig.sl_given else None, sig.tp1, "his repost")
+                elif sig is not None:
+                    self.seen.add(msg_id)
                     self._on_signal(msg_id, sig, when)
+                elif levels_only(text) and (lv := self._waiting_for_levels(when)) is not None:
+                    self._update_levels(lv, *parse_levels(text), "his next message")
+                else:
+                    logger.info(f"fendi: message {msg_id} not a signal: {text[:70]!r}")
+            else:
+                logger.info(f"fendi: message {msg_id} (a reply to {reply_to}) ignored: {text[:70]!r}")
         finally:
             self.save()
 
+    def on_edit(self, msg_id: int, text: str, when: datetime, reply_to: int | None) -> None:
+        """He edited a message (21 Dec 2026: he often adds the SL / TP later)."""
+        try:
+            if msg_id in self.live:
+                sig = parse_signal(text)
+                sl, tp = parse_levels(text)
+                if sig is not None:
+                    sl, tp = (sig.sl if sig.sl_given else None), sig.tp1
+                self._update_levels(self.live[msg_id], sl, tp, "his edit")
+            elif reply_to is None and msg_id not in self.seen:
+                sig = parse_signal(text)
+                if sig is not None:                       # became a signal when he edited it
+                    self.seen.add(msg_id)
+                    self._on_signal(msg_id, sig, when)
+                else:
+                    logger.info(f"fendi: edited message {msg_id} not a signal: {text[:70]!r}")
+            elif reply_to is not None and reply_to in self.live and levels_only(text):
+                self._update_levels(self.live[reply_to], *parse_levels(text), "his edited reply")
+        finally:
+            self.save()
+
+    def _same_zone(self, sig: Signal) -> Live | None:
+        for lv in self.live.values():
+            if (not lv.done and lv.direction == sig.direction
+                    and abs(lv.top - sig.top) < 0.01 and abs(lv.bottom - sig.bottom) < 0.01):
+                return lv
+        return None
+
+    def _waiting_for_levels(self, when: datetime) -> Live | None:
+        """The newest live signal still on the zone-edge SL / open TP, from the
+        last hour."""
+        best = None
+        for lv in self.live.values():
+            if lv.done or (lv.sl_given and lv.tp_given):
+                continue
+            if when - datetime.fromisoformat(lv.posted) > timedelta(hours=1):
+                continue
+            if best is None or lv.msg_id > best.msg_id:
+                best = lv
+        return best
+
+    def _update_levels(self, lv: Live, sl: float | None, tp: float | None, how: str) -> None:
+        """His SL / TP arrived after the zone: move to them. Orders still
+        waiting are re-placed sized to £risk at his SL; filled ones keep
+        their size (so the risk to his SL can be a bit over £risk)."""
+        if lv.done:
+            return
+        d = lv.d
+        bits = []
+        if sl is not None and abs(sl - lv.sl) > 1e-9 and (sl - (lv.bottom if d == 1 else lv.top)) * d <= 0:
+            lv.sl, lv.sl_given = sl, True
+            lv.backup = round(sl - d * BACKUP_PTS, 2)
+            bits.append(f"SL {sl:g} (backup {lv.backup:g})")
+        if tp is not None and abs(tp - lv.tp) > 1e-9 and (tp - lv.near) * d > 0:
+            lv.tp, lv.tp_given = tp, True
+            bits.append(f"TP {tp:g}")
+        if not bits:
+            return
+        legs = self._legs(lv)
+        filled = [(g, p) for g in legs if (p := self._position(g)) is not None]
+        for g, p in filled:
+            self.broker.modify_order(p["ticket"], sl=None if g.be else lv.backup, tp=lv.tp)
+        waiting = [g for g in legs if self._pending(g) is not None]
+        if waiting:
+            top_loss = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.near, lv.sl) or 0.0
+            per_lot = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.entry, lv.sl)
+            px = self.broker.get_current_price(SYMBOL)
+            here = px["ask"] if d == 1 else px["bid"]
+            for g in waiting:
+                size = TOP_LOTS if g.name == "top" else (
+                    max(0.01, math.floor((self.risk - TOP_LOTS * top_loss) / per_lot * 100) / 100)
+                    if per_lot else g.lots)
+                self.broker.cancel_pending_order(g.ticket)
+                comment = f"fendi:{lv.msg_id}:{g.name}"
+                if (here - g.entry) * d <= 0:
+                    g.ticket = self.broker.place_market_order(SYMBOL, lv.direction, size, sl=lv.backup,
+                                                              tp=lv.tp, comment=comment)
+                else:
+                    g.ticket = self.broker.place_limit_order(SYMBOL, lv.direction, size, g.entry,
+                                                             sl=lv.backup, tp=lv.tp, comment=comment)
+                g.lots = size
+        logger.info(f"fendi: {lv.msg_id} levels from {how}: {', '.join(bits)}; "
+                    f"{len(filled)} open, {len(waiting)} waiting re-placed")
+
     def _on_signal(self, msg_id: int, sig: Signal, when: datetime) -> None:
-        tag = f"{sig.direction} {sig.bottom:g}-{sig.top:g} SL {sig.sl:g}"
+        tag = (f"{sig.direction} {sig.bottom:g}-{sig.top:g} SL {sig.sl:g}"
+               f"{'' if sig.sl_given else ' (zone edge, his SL not given yet)'}")
         if sig.risky:
             logger.info(f"fendi: skipped risky signal {tag}")
             return
@@ -154,7 +260,8 @@ class FendiTrader:
         rest = self.risk - TOP_LOTS * top_loss
         lots = max(0.01, math.floor(rest / per_lot * 100) / 100)
         backup = round(sig.sl - d * BACKUP_PTS, 2)
-        lv = Live(msg_id, sig.direction, near, e20, sig.sl, sig.tp, when.isoformat(), backup=backup)
+        lv = Live(msg_id, sig.direction, near, e20, sig.sl, sig.tp, when.isoformat(), backup=backup,
+                  top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given, tp_given=sig.tp1 is not None)
         bits = []
         for name, price, size in (("top", near, TOP_LOTS), ("20", e20, lots)):
             comment = f"fendi:{msg_id}:{name}"

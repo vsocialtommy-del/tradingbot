@@ -24,6 +24,7 @@ class Signal:
     sl: float
     tp1: float | None     # None = "TP open"
     risky: bool
+    sl_given: bool = True  # False: he posted the zone first; SL = the zone's far edge for now
 
     @property
     def near(self) -> float:
@@ -43,7 +44,9 @@ class Signal:
 
 def parse_signal(text: str) -> Signal | None:
     """A Fendi signal ("Gold Sell 3700 - 3708 SL 3710 TP1 3696 ...") or None.
-    Needs a direction, a zone and an SL on the right side of the zone."""
+    Needs a direction and a zone. 21 Dec 2026 (Tommy): he often posts the zone
+    first ("Gold buy 3641-3633") and the SL / TP later, so with no SL the
+    zone's far edge is the SL until his arrives."""
     u = (text or "").upper()
     if "BUY" in u and "SELL" not in u:
         d = "BUY"
@@ -54,19 +57,38 @@ def parse_signal(text: str) -> Signal | None:
     if "RUNNING" in u or "TP1 HIT" in u:
         return None
     z, s = _ZONE.search(u), _SL.search(u)
-    if not z or not s:
+    if not z:
         return None
     a, b = float(z.group(1)), float(z.group(2))
-    top, bottom, sl = max(a, b), min(a, b), float(s.group(1))
+    top, bottom = max(a, b), min(a, b)
     if top - bottom <= 0 or top - bottom > 40:
         return None
-    if (d == "BUY" and sl >= bottom) or (d == "SELL" and sl <= top):
+    sl_given = s is not None
+    sl = float(s.group(1)) if s else (bottom if d == "BUY" else top)
+    if sl_given and ((d == "BUY" and sl >= bottom) or (d == "SELL" and sl <= top)):
         return None
     t = _TP1.search(u)
     tp1 = float(t.group(1)) if t else None
     if tp1 is not None and ((d == "BUY" and tp1 <= top) or (d == "SELL" and tp1 >= bottom)):
         tp1 = None
-    return Signal(d, top, bottom, sl, tp1, bool(_RISKY.search(u)))
+    return Signal(d, top, bottom, sl, tp1, bool(_RISKY.search(u)), sl_given)
+
+
+_UPDATE_WORDS = re.compile(r"RUNNING|PIPS|PROFIT|💵|HIT|RISK|FAIL|APOLOG|CLOSE")
+
+
+def levels_only(text: str) -> bool:
+    """A message that just gives his SL / TP ("SL 3631 TP1 3645"), not a
+    running / risk-hit update."""
+    sl, tp = parse_levels(text)
+    return (sl is not None or tp is not None) and not _UPDATE_WORDS.search((text or "").upper())
+
+
+def parse_levels(text: str) -> tuple[float | None, float | None]:
+    """(SL, TP1) in a follow-up or an edit ("SL 3631 TP1 3645"); None = not there."""
+    u = (text or "").upper()
+    s, t = _SL.search(u), _TP1.search(u)
+    return (float(s.group(1)) if s else None), (float(t.group(1)) if t else None)
 
 
 def reply_kind(text: str) -> str:
