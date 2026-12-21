@@ -25,7 +25,30 @@ def test_all_71_uploaded_blind_under_replay_account():
     assert all(r["account"] == 0 and r["bot"] == "M1" and r["data"]["blind_path"] == r["path"] for r in sb.rows)
 
 
-def test_no_results_in_the_repo():
+def test_replay_results_uploaded_for_the_scorecard():
+    sb = FakeSB()
+    sb.results = []
+    orig = sb.upsert_rows
+
+    def up(table, rows, on_conflict):
+        if table == "zone_results":
+            assert on_conflict == "bot,account,setup_key"
+            sb.results += rows
+        else:
+            orig(table, rows, on_conflict)
+    sb.upsert_rows = up
+    gr.upload(sb)
+    assert len(sb.results) == 71 and all(r["account"] == 0 and r["bot"] == "M1" for r in sb.results)
+
+
+def test_scorecard_upload_waits_for_sql_023():
+    class Boom(FakeSB):
+        def upsert_rows(self, table, rows, on_conflict):
+            raise RuntimeError('relation "zone_results" does not exist')
+    assert gr.upload_results(Boom()) == 0
+
+
+def test_no_results_on_the_pictures():
     zones = json.loads((gr.FOLDER / "zones.json").read_text())
     for z in zones:
         assert set(z) == {"key", "file", "opened_at", "direction"}   # no P&L, no exit

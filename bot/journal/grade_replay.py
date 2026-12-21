@@ -43,7 +43,25 @@ def upload(sb, folder: Path = FOLDER) -> int:
         sb.upload_file(BUCKET, path, png.read_bytes(), "image/png")
         sb.upsert_rows("trade_charts", [row], on_conflict="bot,account,setup_key")
         n += 1
+    upload_results(sb, folder)
     return n
+
+
+def upload_results(sb, folder: Path = FOLDER) -> int:
+    """The replay zones' results (2R + runner, £100 risk) for the dashboard
+    scorecard (SQL 023, 21 Dec 2026). The dashboard only shows them once a
+    grader has done every zone. Skipped quietly until SQL 023 is run."""
+    f = folder / "results.json"
+    if not f.exists():
+        return 0
+    rows = [{"bot": "M1", "account": REPLAY_ACCOUNT, "setup_key": r["key"], "pnl": r["pnl"]}
+            for r in json.loads(f.read_text())]
+    try:
+        sb.upsert_rows("zone_results", rows, on_conflict="bot,account,setup_key")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Scorecard results not uploaded yet ({exc}); run migrations/023_take_skip.sql, then this again.")
+        return 0
+    return len(rows)
 
 
 def main() -> None:

@@ -579,9 +579,10 @@ class SupabaseLogger:
         return list(res.data or [])
 
     def zone_grades(self, bot: str) -> list[dict[str, Any]]:
-        """Tommy's blind zone grades for this bot (SQL 021, 17 Dec 2026)."""
+        """Blind zone grades for this bot (SQL 021, 17 Dec 2026). ``*`` so the
+        ``grader`` column (SQL 023, 21 Dec 2026) comes through once it exists."""
         res = (self._client.table("zone_grades")
-               .select("account,setup_key,grade,note,updated_at")
+               .select("*")
                .eq("bot", bot).execute())
         return list(res.data or [])
 
