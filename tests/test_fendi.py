@@ -277,3 +277,62 @@ def test_broker_offset_from_tick():
     assert _broker_offset(mt5) == timedelta(hours=2)
     mt5.get_current_price.return_value = {"time": datetime.now(timezone.utc) - timedelta(hours=40, minutes=17)}
     assert _broker_offset(mt5) is None                      # market shut, stale tick
+
+
+# ---- 21 Dec 2026: zone first, SL / TP later ---------------------------------
+ZONE_ONLY = "Gold buy\n3641-3633"
+
+
+def test_zone_only_signal_uses_zone_edge_and_open_tp(tmp_path):
+    t, b = trader(tmp_path, 3650.0, 3650.3)
+    t.on_message(1, ZONE_ONLY, NOW, None)
+    (k1, d1, lots1, p1, sl1, tp1), (_, _, _, p2, sl2, _) = orders(b)
+    assert (k1, d1, p1, lots1) == ("limit", "BUY", 3641.0, 0.01) and p2 == 3639.4
+    assert sl1 == sl2 == 3633 - BACKUP_PTS and tp1 == 3645.0
+    lv = t.live[1]
+    assert lv.sl == 3633 and not lv.sl_given and not lv.tp_given
+
+
+def test_edit_adds_sl_tp_before_fill_resizes_orders(tmp_path):
+    t, b = trader(tmp_path, 3650.0, 3650.3)
+    t.on_message(1, ZONE_ONLY, NOW, None)
+    lots_before = orders(b)[1][2]
+    t.on_edit(1, "Gold buy\n3641-3633\nSL 3629 TP1 3650", NOW, None)
+    lv = t.live[1]
+    assert lv.sl == 3629 and lv.sl_given and lv.tp == 3650 and lv.backup == 3619
+    assert ("cancel", 101) in b.calls and ("cancel", 102) in b.calls
+    new = orders(b)[2:]
+    assert [o[3] for o in new] == [3641.0, 3639.4] and all(o[4] == 3619 and o[5] == 3650 for o in new)
+    assert new[1][2] < lots_before                      # wider stop, smaller size, still ~£100
+
+
+def test_separate_message_with_sl_moves_open_trade(tmp_path):
+    t, b = trader(tmp_path, 3650.0, 3650.3)
+    t.on_message(1, ZONE_ONLY, NOW, None)
+    b.fill()
+    t.on_message(2, "SL 3630", NOW, None)
+    assert t.live[1].sl == 3630 and ("modify", 101, 3620) in b.calls and ("modify", 102, 3620) in b.calls
+
+
+def test_reply_with_levels_is_not_his_first_message(tmp_path):
+    t, b = trader(tmp_path, 3650.0, 3650.3)
+    t.on_message(1, ZONE_ONLY, NOW, None)
+    b.fill()
+    t.on_message(2, "SL 3630 TP1 3652", NOW, 1)
+    lv = t.live[1]
+    assert lv.sl == 3630 and lv.tp == 3652 and not lv.replied   # BE still waits for his real update
+
+
+def test_message_that_becomes_a_signal_when_edited(tmp_path):
+    t, b = trader(tmp_path, 3650.0, 3650.3)
+    t.on_message(1, "Gold buy 👀", NOW, None)
+    assert orders(b) == []
+    t.on_edit(1, ZONE_ONLY, NOW, None)
+    assert len(orders(b)) == 2
+
+
+def test_his_sl_inside_the_zone_is_ignored(tmp_path):
+    t, b = trader(tmp_path, 3650.0, 3650.3)
+    t.on_message(1, ZONE_ONLY, NOW, None)
+    t.on_message(2, "SL 3636", NOW, None)
+    assert t.live[1].sl == 3633
