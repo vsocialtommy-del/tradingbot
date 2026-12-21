@@ -250,6 +250,24 @@ def test_grades_copied_to_the_laptop(tmp_path) -> None:
     assert got == {"124c34a8": {"grade": "strong", "note": "", "updated_at": "x"}}
 
 
+def test_friends_grades_kept_apart(tmp_path) -> None:
+    """21 Dec 2026 (SQL 023): the watch-only PIN grades as 'friend'."""
+    import json
+    sb = FakeSB()
+    sb.zone_grades = lambda bot: [
+        {"account": 540334604, "setup_key": "124c34a8", "grader": "tommy", "grade": "take", "note": "", "updated_at": "x"},
+        {"account": 540334604, "setup_key": "124c34a8", "grader": "friend", "grade": "skip", "note": "chop",
+         "updated_at": "y"}]
+    sb.trade_reviews = lambda bot: []
+    j = TradeJournal(sb, bot="M1", bot_label="CLAUDE FTMO", symbol="XAUUSD",
+                     since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
+                     default_tf="M1", local_dir=tmp_path)
+    j.sync_reviews()
+    mine = json.loads((tmp_path / "M1/540334604/grades.json").read_text())
+    his = json.loads((tmp_path / "M1/540334604/grades_friend.json").read_text())
+    assert mine["124c34a8"]["grade"] == "take" and his["124c34a8"] == {"grade": "skip", "note": "chop", "updated_at": "y"}
+
+
 def test_missing_grades_table_never_breaks_reviews(tmp_path) -> None:
     sb = FakeSB()
     def boom(bot):

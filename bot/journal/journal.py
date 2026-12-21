@@ -185,12 +185,16 @@ class TradeJournal:
                                "in Supabase to turn them on. Trading not affected.")
                 self._grades_warned = True
             return 0
-        by_acct: dict[str, dict[str, Any]] = {}
+        # 21 Dec 2026 (SQL 023): Tommy's grades -> grades.json, his friend's
+        # (the watch-only PIN) -> grades_friend.json, so they never mix.
+        by_acct: dict[tuple[str, str], dict[str, Any]] = {}
         for r in rows:
-            by_acct.setdefault(str(r.get("account") or "acct"), {})[str(r["setup_key"])] = {
+            who = str(r.get("grader") or "tommy")
+            by_acct.setdefault((str(r.get("account") or "acct"), who), {})[str(r["setup_key"])] = {
                 k: r.get(k) for k in ("grade", "note", "updated_at")}
-        for acct, d in by_acct.items():
-            out = self.local_dir / self.bot / acct / "grades.json"
+        for (acct, who), d in by_acct.items():
+            name = "grades.json" if who == "tommy" else f"grades_{who}.json"
+            out = self.local_dir / self.bot / acct / name
             text = json.dumps(dict(sorted(d.items())), indent=1, default=str)
             try:
                 out.parent.mkdir(parents=True, exist_ok=True)

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { REASONS, type Review, type Verdict } from "@/lib/review";
-import { GRADE_LABEL, GRADES, type Grade } from "@/lib/grade";
+import { GRADE_LABEL, type Grade, type Scorecard } from "@/lib/grade";
 
 // ------------------------------------------------------------------ types
 
@@ -316,7 +316,7 @@ export default function Dashboard() {
         ))}
       </div>
 
-      {!watch && bots.find((b) => b.bot === "M1")?.status?.data?.plan ? (
+      {bots.find((b) => b.bot === "M1")?.status?.data?.plan ? (
         <button className="btn grade-open" onClick={() => setGrading(true)}>GRADE ZONES (BLIND)</button>
       ) : null}
 
@@ -1008,15 +1008,21 @@ function ReviewBox({ bot, trade, api }: {
 // ------------------------------------------------------------------ blind zone grading
 
 // 17 Dec 2026 (Tommy): grade Claude FTMO's zones from pictures cut at the
-// entry, so the result can't be seen. Strong / Weak / Wouldn't take / Can't
-// see. One picture at a time, in random order; saved straight away.
+// entry, so the result can't be seen. 21 Dec 2026: just TAKE IT / SKIP IT
+// (+ an optional one-word reason), the watch-only PIN grades too (Tommy's
+// friend, kept apart), and once every zone is done a scorecard shows how the
+// TAKE zones did against the SKIP zones. One picture at a time, random order.
+const GRADE_REASONS = ["chop", "messy base", "weak leg", "too far", "came back fast", "against trend"];
+
 function GradeScreen({ api, onClose }: { api: (u: string, i?: RequestInit) => Promise<any>; onClose: () => void }) {
   const [cur, setCur] = useState<{ key: string; account: number; url: string | null } | null>(null);
   const [counts, setCounts] = useState<{ graded: number; total: number } | null>(null);
-  const [skip, setSkip] = useState<string[]>([]);
+  const [score, setScore] = useState<Scorecard | null>(null);
+  const [later, setLater] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [last, setLast] = useState<string | null>(null);
+  const [why, setWhy] = useState("");
 
   const load = useCallback(async (sk: string[]) => {
     setBusy(true); setErr(null);
@@ -1024,6 +1030,7 @@ function GradeScreen({ api, onClose }: { api: (u: string, i?: RequestInit) => Pr
       const j = await api(`/api/grade?skip=${sk.join(",")}`);
       setCounts({ graded: j.graded, total: j.total });
       setCur(j.next);
+      setScore(j.scorecard ?? null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Couldn't load");
     } finally {
@@ -1037,38 +1044,68 @@ function GradeScreen({ api, onClose }: { api: (u: string, i?: RequestInit) => Pr
     setBusy(true); setErr(null);
     try {
       await api("/api/grade", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: cur.key, account: cur.account, grade: g }) });
-      setLast(GRADE_LABEL[g]);
-      await load(skip);
+        body: JSON.stringify({ key: cur.key, account: cur.account, grade: g, note: why }) });
+      setLast(GRADE_LABEL[g] + (why ? ` (${why})` : ""));
+      setWhy("");
+      await load(later);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Couldn't save");
       setBusy(false);
     }
   };
 
+  const money = (v: number | null) => (v === null ? "-" : `${v < 0 ? "-" : "+"}£${Math.abs(v).toFixed(2)}`);
   return (
     <>
       <div className="ov" onClick={onClose} />
       <div className="pop fit grade-pop">
         <button className="x" onClick={onClose} aria-label="Close">✕</button>
-        <div className="name" style={{ fontSize: 16, marginBottom: 4 }}>GRADE THE ZONE</div>
+        <div className="name" style={{ fontSize: 16, marginBottom: 4 }}>WOULD YOU TAKE THIS ZONE?</div>
         <div className="meta" style={{ marginBottom: 8 }}>
           Chart stops at the entry, so you can&apos;t see the result.
-          {counts ? ` ${counts.graded} of ${counts.total} graded.` : ""}{last ? ` Saved: ${last}.` : ""}
+          {counts ? ` ${counts.graded} of ${counts.total} done.` : ""}{last ? ` Saved: ${last}.` : ""}
         </div>
         {err && <div className="meta neg" style={{ marginBottom: 8 }}>{err}</div>}
         {!cur ? (
-          <div className="box">{busy ? "Loading…" : counts ? "All graded. New trades appear about 30 min after they close." : ""}</div>
+          score ? (
+            <div className="box">
+              <div className="name" style={{ fontSize: 14, marginBottom: 6 }}>YOUR SCORECARD</div>
+              <table className="t score">
+                <thead><tr><th></th><th>TAKE</th><th>SKIP</th></tr></thead>
+                <tbody>
+                  <tr><td>Zones</td><td>{score.take.zones}</td><td>{score.skip.zones}</td></tr>
+                  <tr><td>Win rate</td><td>{score.take.win_pct ?? "-"}%</td><td>{score.skip.win_pct ?? "-"}%</td></tr>
+                  <tr><td>Total</td><td className={score.take.total >= 0 ? "pos" : "neg"}>{money(score.take.total)}</td>
+                    <td className={score.skip.total >= 0 ? "pos" : "neg"}>{money(score.skip.total)}</td></tr>
+                  <tr><td>Per zone</td><td>{money(score.take.per_zone)}</td><td>{money(score.skip.per_zone)}</td></tr>
+                </tbody>
+              </table>
+              <div className="meta" style={{ marginTop: 6 }}>
+                If TAKE clearly beats SKIP, your eye has an edge. Replay zones are at £100 risk.
+              </div>
+            </div>
+          ) : (
+            <div className="box">{busy ? "Loading…" : counts ? "None left for now. The scorecard shows once every zone is done (skip the ones you put off for later)." : ""}</div>
+          )
         ) : (
           <>
             {cur.url ? <img className="grade-pic" src={cur.url} alt="Zone at the entry" /> : <div className="box">Picture not found</div>}
             <div className="grade-btns">
-              {GRADES.map((g) => (
-                <button key={g} disabled={busy} className={`btn grade-${g}`} onClick={() => void grade(g)}>{GRADE_LABEL[g]}</button>
-              ))}
+              <button disabled={busy} className="btn grade-take" onClick={() => void grade("take")}>TAKE IT</button>
+              <button disabled={busy} className="btn grade-skipit" onClick={() => void grade("skip")}>SKIP IT</button>
             </div>
-            <button className="btn grade-skip" disabled={busy}
-              onClick={() => { const s2 = [...skip, cur.key]; setSkip(s2); void load(s2); }}>SKIP FOR NOW</button>
+            <div className="grade-why">
+              {GRADE_REASONS.map((r) => (
+                <button key={r} className={`chip${why === r ? " on" : ""}`} disabled={busy}
+                  onClick={() => setWhy(why === r ? "" : r)}>{r}</button>
+              ))}
+              <span className="meta"> reason (optional)</span>
+            </div>
+            <div className="grade-btns small">
+              <button className="btn grade-cant_see" disabled={busy} onClick={() => void grade("cant_see")}>CAN&apos;T SEE</button>
+              <button className="btn grade-skip" disabled={busy}
+                onClick={() => { const s2 = [...later, cur.key]; setLater(s2); void load(s2); }}>LATER</button>
+            </div>
           </>
         )}
       </div>

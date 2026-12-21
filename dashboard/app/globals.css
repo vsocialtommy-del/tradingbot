@@ -250,12 +250,19 @@ h3 { font-size: 10px; letter-spacing: 2px; color: var(--gold); margin: 14px 0 7p
 /* Blind zone grading (17 Dec 2026) */
 .grade-open { width: 100%; margin: 12px 0 4px; padding: 10px 0; letter-spacing: 2px; font-size: 12px; }
 .grade-pic { display: block; width: 100%; height: auto; border-radius: 10px; margin-bottom: 10px; }
-.grade-btns { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
-.grade-btns .btn { grid-column: span 2; }
-.grade-btns .grade-no, .grade-btns .grade-cant_see { grid-column: span 3; }
-.grade-btns .btn { padding: 12px 0; font-size: 12px; letter-spacing: 1.5px; }
-.grade-btns .grade-strong { border-color: var(--up); color: var(--up); }
-.grade-btns .grade-no { border-color: var(--down); color: var(--down); }
-.grade-btns .grade-ok { border-color: var(--gold); color: var(--gold); }
-.grade-btns .grade-weak { border-color: #e08a3c; color: #e08a3c; }
+.grade-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.grade-btns .btn { padding: 16px 0; font-size: 14px; letter-spacing: 2px; }
+.grade-btns.small { margin-top: 8px; }
+.grade-btns.small .btn { padding: 8px 0; font-size: 11px; opacity: 0.7; }
+.grade-btns .grade-take { border-color: var(--up); color: var(--up); }
+.grade-btns .grade-skipit { border-color: var(--down); color: var(--down); }
+/* 21 Dec 2026: optional one-word reason */
+.grade-why { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; align-items: center; }
+.grade-why .chip { background: transparent; border: 1px solid #444; color: #bbb; border-radius: 14px;
+  padding: 4px 10px; font-size: 11px; cursor: pointer; }
+.grade-why .chip.on { border-color: var(--gold); color: var(--gold); }
+table.score { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.score th, table.score td { padding: 6px 8px; border-bottom: 1px solid #2a2a2a; text-align: right; }
+table.score th:first-child, table.score td:first-child { text-align: left; color: #aaa; }
+.grade-btns.small .grade-skip { width: auto; margin-top: 0; }
 .grade-skip { width: 100%; margin-top: 8px; padding: 8px 0; font-size: 11px; letter-spacing: 2px; opacity: 0.7; }
