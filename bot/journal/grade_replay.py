@@ -48,7 +48,7 @@ def upload(sb, folder: Path = FOLDER) -> int:
 
 
 def upload_results(sb, folder: Path = FOLDER) -> int:
-    """The replay zones' results (2R + runner, £100 risk) for the dashboard
+    """The replay zones' results (BOS TP1 + 25% runner, £100 risk: the target the pictures show) for the dashboard
     scorecard (SQL 023, 21 Dec 2026). The dashboard only shows them once a
     grader has done every zone. Skipped quietly until SQL 023 is run."""
     f = folder / "results.json"
