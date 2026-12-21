@@ -31,6 +31,7 @@ from typing import Any, Protocol
 
 from loguru import logger
 
+from bot.fendi.paper import PaperBook
 from bot.fendi.parse import Signal, levels_only, parse_levels, parse_signal, reply_kind
 
 SYMBOL = "XAUUSD"
@@ -102,6 +103,11 @@ class FendiTrader:
     live: dict[int, Live] = field(default_factory=dict)
     last_msg_id: int = 0
     seen: set[int] = field(default_factory=set)   # messages already read as a signal
+    paper: PaperBook | None = None                # his risky signals, traded on paper (21 Dec 2026)
+
+    def __post_init__(self) -> None:
+        if self.paper is None and self.state_file is not None:
+            self.paper = PaperBook(self.broker, Path(self.state_file).parent, self.risk)
 
     # ---- state -----------------------------------------------------------
     def load(self) -> None:
@@ -110,6 +116,8 @@ class FendiTrader:
         except (OSError, ValueError):
             return
         self.last_msg_id = int(raw.get("last_msg_id", 0))
+        if self.paper is not None:
+            self.paper.from_state(raw.get("paper", {}))
         for k, v in raw.get("live", {}).items():
             legs = [Leg(**g) for g in v.pop("legs", [])]
             self.live[int(k)] = Live(**v, legs=legs)
@@ -118,7 +126,8 @@ class FendiTrader:
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         live = {k: asdict(v) for k, v in self.live.items() if not v.done}
         tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"last_msg_id": self.last_msg_id, "live": live}, indent=1))
+        paper = self.paper.to_state() if self.paper is not None else {}
+        tmp.write_text(json.dumps({"last_msg_id": self.last_msg_id, "live": live, "paper": paper}, indent=1))
         tmp.replace(self.state_file)
 
     # ---- messages --------------------------------------------------------
@@ -137,7 +146,11 @@ class FendiTrader:
             elif reply_to is None:
                 sig = parse_signal(text)
                 same = self._same_zone(sig) if sig is not None else None
-                if same is not None:                      # the zone again, now with levels
+                psame = self._paper_same_zone(sig) if sig is not None and same is None else None
+                if psame is not None:                     # a paper one posted again with levels
+                    self.seen.add(msg_id)
+                    self.paper.levels(psame, sig.sl if sig.sl_given else None, sig.tp1)
+                elif same is not None:                      # the zone again, now with levels
                     self.seen.add(msg_id)
                     self._update_levels(same, sig.sl if sig.sl_given else None, sig.tp1, "his repost")
                 elif sig is not None:
@@ -147,6 +160,11 @@ class FendiTrader:
                     self._update_levels(lv, *parse_levels(text), "his next message")
                 else:
                     logger.info(f"fendi: message {msg_id} not a signal: {text[:70]!r}")
+            elif self.paper is not None and self.paper.has(reply_to):   # a paper (risky) one
+                if levels_only(text):
+                    self.paper.levels(reply_to, *parse_levels(text))
+                else:
+                    self.paper.reply(reply_to, text, when)
             else:
                 logger.info(f"fendi: message {msg_id} (a reply to {reply_to}) ignored: {text[:70]!r}")
         finally:
@@ -155,7 +173,13 @@ class FendiTrader:
     def on_edit(self, msg_id: int, text: str, when: datetime, reply_to: int | None) -> None:
         """He edited a message (21 Dec 2026: he often adds the SL / TP later)."""
         try:
-            if msg_id in self.live:
+            if self.paper is not None and self.paper.has(msg_id):
+                sig = parse_signal(text)
+                sl, tp = parse_levels(text)
+                if sig is not None:
+                    sl, tp = (sig.sl if sig.sl_given else None), sig.tp1
+                self.paper.levels(msg_id, sl, tp)
+            elif msg_id in self.live:
                 sig = parse_signal(text)
                 sl, tp = parse_levels(text)
                 if sig is not None:
@@ -172,6 +196,15 @@ class FendiTrader:
                 self._update_levels(self.live[reply_to], *parse_levels(text), "his edited reply")
         finally:
             self.save()
+
+    def _paper_same_zone(self, sig: Signal) -> int | None:
+        if self.paper is None:
+            return None
+        for k, p in self.paper.trades.items():
+            if (not p.done and p.direction == sig.direction
+                    and abs(p.top - sig.top) < 0.01 and abs(p.bottom - sig.bottom) < 0.01):
+                return k
+        return None
 
     def _same_zone(self, sig: Signal) -> Live | None:
         for lv in self.live.values():
@@ -239,11 +272,13 @@ class FendiTrader:
     def _on_signal(self, msg_id: int, sig: Signal, when: datetime) -> None:
         tag = (f"{sig.direction} {sig.bottom:g}-{sig.top:g} SL {sig.sl:g}"
                f"{'' if sig.sl_given else ' (zone edge, his SL not given yet)'}")
-        if sig.risky:
-            logger.info(f"fendi: skipped risky signal {tag}")
-            return
         if datetime.now(timezone.utc) - when > timedelta(minutes=10):
             logger.info(f"fendi: skipped old signal {tag} (posted {when:%H:%M} UTC)")
+            return
+        if sig.risky:
+            logger.info(f"fendi: skipped risky signal {tag} (not traded; tracked on paper)")
+            if self.paper is not None:
+                self.paper.open(msg_id, sig, when)
             return
         d = 1 if sig.direction == "BUY" else -1
         px = self.broker.get_current_price(SYMBOL)
@@ -335,6 +370,11 @@ class FendiTrader:
                 lv.done, lv.note = True, lv.note or "finished"
                 changed = True
                 logger.info(f"fendi: {lv.msg_id} finished")
+        if self.paper is not None and any(not p.done for p in self.paper.trades.values()):
+            self.paper.tick(now,
+                            m1 if m1 is not None else self.broker.get_ohlc(SYMBOL, "M1", 3),
+                            m5 if m5 is not None else self.broker.get_ohlc(SYMBOL, "M5", 3))
+            changed = True          # keep paper fills in the state file too
         if changed:
             self.save()
 
