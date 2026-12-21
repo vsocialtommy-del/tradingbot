@@ -175,7 +175,9 @@ def run() -> None:
             last_beat = now
             open_ = sum(1 for v in trader.live.values() if not v.done)
             logger.info(f"fendi heartbeat: telegram {'on' if listener and listener.is_alive() else 'OFF'}, "
-                        f"{open_} signal(s) live, last message {trader.last_msg_id}")
+                        f"{open_} signal(s) live, last message {trader.last_msg_id}"
+                        + (f", paper risky: {trader.paper.totals()[0]} done £{trader.paper.totals()[1]:+.0f}"
+                           if trader.paper is not None else ""))
         time.sleep(1)
     try:
         mt5.disconnect()
