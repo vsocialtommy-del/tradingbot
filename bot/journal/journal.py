@@ -40,10 +40,12 @@ from loguru import logger
 from bot.journal.trade_chart import ChartTrade, Layer, classify_exit, render, render_blind, summary
 
 BUCKET = "trade-charts"
-VERSION = 4
+VERSION = 5
 """Picture version. Pictures saved with an older version are redrawn
 (v2, 27 Nov 2026: zone formed time fixed to real UTC; v3, 17 Dec 2026: a
-second, blind picture cut at the entry for zone grading)."""
+second, blind picture cut at the entry for zone grading; v5, 21 Dec 2026:
+blind pictures zoomed out to 120 candles before the zone, line chart half
+the picture)."""
 AFTER_CLOSE = timedelta(minutes=30)
 REVIEW_SECONDS = 300.0
 """How often the dashboard trade reviews are copied to the laptop."""
@@ -51,9 +53,25 @@ MAX_TRIES = 3
 # How much chart before the entry, at most (the zone may be older).
 LOOKBACK = {"M1": timedelta(hours=3), "M5": timedelta(hours=12)}
 LEAD_BARS = 20            # candles shown before the zone formed (18 Dec 2026: was 25)
+BLIND_LEAD_BARS = 120     # blind pictures: candles before the zone formed (21 Dec 2026, Tommy: see the market's direction)
 TAIL_BARS = 15            # candles shown after the close (the 30 min after-close stats still use all of it)
 LOCAL_DIR = Path(__file__).resolve().parents[2] / "logs" / "journal"
 """Where the laptop copies go (logs/ is git-ignored)."""
+
+
+def blind_window(candles: pd.DataFrame, first: datetime, zone_formed: datetime | None,
+                 tf: str) -> pd.DataFrame:
+    """Candles for the blind picture: BLIND_LEAD_BARS candles before the zone
+    formed, up to the entry. Counted in candles, not hours, so a weekend gap
+    can't leave the picture empty (21 Dec 2026)."""
+    c = candles.sort_index()
+    upto = int(c.index.searchsorted(pd.Timestamp(first), side="right"))
+    zf = int(c.index.searchsorted(pd.Timestamp(zone_formed))) if zone_formed is not None else upto
+    bar = timedelta(minutes=1 if tf == "M1" else 5)
+    most = int(TradeJournal._blind_back(tf) / bar)
+    start = max(0, min(zf, upto) - BLIND_LEAD_BARS, upto - most)
+    start = min(start, max(0, upto - 10))
+    return c.iloc[start:upto]
 
 
 def save_local(root: Path, path: str, png: bytes, info: dict[str, Any]) -> Path:
@@ -260,8 +278,8 @@ class TradeJournal:
         rows = self._pending[key]
         first = min(_ts(r["open_time"]) for r in rows)
         try:
-            m1 = self._utc(get_ohlc("M1", self._count(now, first, LOOKBACK["M1"], 1)), offset)
-            m5 = self._utc(get_ohlc("M5", self._count(now, first, timedelta(days=5), 5)), offset)
+            m1 = self._utc(get_ohlc("M1", self._count(now, first, self._blind_back("M1"), 1)), offset)
+            m5 = self._utc(get_ohlc("M5", self._count(now, first, max(timedelta(days=5), self._blind_back("M5")), 5)), offset)
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"journal: reading candles for {key} failed ({exc}); will retry")
             self._tries[key] = self._tries.get(key, 0) + 1
@@ -296,7 +314,7 @@ class TradeJournal:
         # failure here never stops the normal picture.
         blind = None
         try:
-            blind = render_blind(trade, window, ema)
+            blind = render_blind(trade, blind_window(candles, first, trade.zone_formed, trade.tf), ema)
             bpath = path[:-4] + "_blind.png"
             self._sb.upload_file(BUCKET, bpath, blind, "image/png")
             info["blind_path"] = bpath
@@ -380,6 +398,13 @@ class TradeJournal:
         else:
             logger.warning(f"journal: {what} failed ({exc}); trading not affected")
             self._off_until = time.monotonic() + 120
+
+    @staticmethod
+    def _blind_back(tf: str) -> timedelta:
+        """How far before the entry the blind picture may reach: the normal
+        look-back plus BLIND_LEAD_BARS candles (the zone can form earlier)."""
+        bar = timedelta(minutes=1 if tf == "M1" else 5)
+        return LOOKBACK.get(tf, LOOKBACK["M5"]) + BLIND_LEAD_BARS * bar
 
     @staticmethod
     def _count(now: datetime, first: datetime, back: timedelta, minutes: int) -> int:

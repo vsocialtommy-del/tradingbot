@@ -419,7 +419,8 @@ def render_blind(t: ChartTrade, candles: pd.DataFrame, h1_ema: pd.Series | None 
     side = UP if buy else DOWN
     fig = Figure(figsize=(9, 14), dpi=120, facecolor=BG)     # tall like MT5 (18 Dec 2026)
     FigureCanvasAgg(fig)
-    gs = fig.add_gridspec(3, 1, height_ratios=[0.8, 9.0, 1.6], hspace=0.08,
+    # Candles and line chart half each (21 Dec 2026, Tommy: the line was too flat).
+    gs = fig.add_gridspec(3, 1, height_ratios=[0.8, 6.6, 6.6], hspace=0.06,
                           left=0.085, right=0.84, top=0.99, bottom=0.02)
     head, ax, lx = fig.add_subplot(gs[0]), fig.add_subplot(gs[1]), None
     lx = fig.add_subplot(gs[2], sharex=ax)
