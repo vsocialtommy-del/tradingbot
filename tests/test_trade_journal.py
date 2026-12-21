@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from bot.journal.journal import TradeJournal, h1_trend_at, layers_from_rows
+from bot.journal.journal import BLIND_LEAD_BARS, VERSION, TradeJournal, h1_trend_at, layers_from_rows
 from bot.journal.trade_chart import ChartTrade, Layer, classify_exit
 
 OFFSET = timedelta(hours=2)                       # broker clock = UTC + 2
@@ -127,7 +127,7 @@ def test_picture_and_numbers_saved_once() -> None:
     assert d["reward_pts"] == -0.01 and d["profit"] == 0.39 and d["result"] == "WIN"
     assert [x["name"] for x in d["layers"]] == ["L1", "L2", "L3 runner"]
     # 27 Nov 2026 bug: the zone time is broker clock, the chart needs real UTC.
-    assert d["zone_formed"] == (T0 - timedelta(minutes=20)).isoformat() and d["v"] == 4
+    assert d["zone_formed"] == (T0 - timedelta(minutes=20)).isoformat() and d["v"] == VERSION
     assert d["blind_path"] == "M1/540334604/2026-11-26/124c34a8_blind.png"
     # Already done: not drawn again.
     _run(j, now + timedelta(minutes=5))
@@ -172,7 +172,7 @@ def test_old_pictures_are_redrawn() -> None:
     j = _journal(sb)
     j.note_rows(_rows(), 540334604)
     _run(j, T0 + timedelta(minutes=45))
-    assert len(sb.files) == 2 and sb.rows[-1]["data"]["v"] == 4
+    assert len(sb.files) == 2 and sb.rows[-1]["data"]["v"] == VERSION
 
 
 def test_laptop_copy_saved_next_to_the_upload(tmp_path) -> None:
@@ -279,3 +279,11 @@ def test_missing_grades_table_never_breaks_reviews(tmp_path) -> None:
                      since=datetime(2026, 11, 24, 21, 45, tzinfo=timezone.utc),
                      default_tf="M1", local_dir=tmp_path)
     assert j.sync_reviews() == 1 and j._grades_warned
+
+
+def test_blind_picture_reaches_120_candles_before_the_zone() -> None:
+    """21 Dec 2026 (Tommy): blind pictures zoomed out so the market's
+    direction shows; the candle fetch reaches far enough back for it."""
+    assert BLIND_LEAD_BARS == 120 and VERSION >= 5
+    assert TradeJournal._blind_back("M1") == timedelta(hours=3) + timedelta(minutes=120)
+    assert TradeJournal._blind_back("M5") == timedelta(hours=12) + timedelta(minutes=600)
