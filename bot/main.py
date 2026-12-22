@@ -65,6 +65,7 @@ Design decisions called out in the PR
 
 from __future__ import annotations
 
+import csv
 import os
 import re
 import signal
@@ -410,6 +411,14 @@ class BotLoopConfig:
     stop puts it (``m5_tp_r`` x the normal stop distance), and the minimum
     stop / reward checks use the normal stop too, so the same zones trade
     at the same TP; only the stop (and so the lot size) changes. None = off."""
+    m5_steep_watch: int | None = None
+    """Watch only, trades are NOT changed (22 Dec 2026, Tommy: "log trades
+    where this happens but let's not change anything"). When price reaches an
+    M5 W / M zone after this many or more of the last 12 closed M5 candles
+    moved toward it (a steep approach), the zone is written to
+    ``logs/steep_watch.csv`` so its result can be checked later. 4-year
+    replay: those won 15% of the time vs 44%; last 12 months, skipping them
+    would have made +£147 on 70 trades. None = off."""
     m1_sl_zone_pct: float | None = None
     """M1 W / M zones' SL this share of the zone past the far edge (17 Dec
     2026, Tommy: 1.0 = a whole zone height) instead of ``levels.sl_zone_pct``
@@ -647,6 +656,7 @@ class Bot:
         A level of None means the rule doesn't apply to that zone."""
         self._clear_bos_ok: set[UUID] = set()
         self._h1_skip_logged: dict[UUID, str] = {}
+        self._steep_logged: set[UUID] = set()
         self._spread_skip_logged: dict[UUID, str] = {}
         self._last_bad_tick_log: datetime | None = None
         self._jump_since: datetime | None = None
@@ -2729,6 +2739,20 @@ class Bot:
                     logger.info(msg)
                 return False
 
+        # 0e. Steep approach WATCH (22 Dec 2026): price charging into an M5
+        # zone (9+ of the last 12 closed M5 candles moving toward it). Logged
+        # only; the trade carries on exactly as before.
+        steep = self.config.m5_steep_watch
+        if (steep and fvg_levels is None and zone_id not in self._steep_logged
+                and (timeframe or self.config.ohlc_timeframe) == "M5"):
+            try:
+                n = steep_approach_count(ohlc_df, zone.direction)
+                if n is not None and n >= steep:
+                    self._steep_logged.add(zone_id)
+                    log_steep_watch(self.config, zone, zone_id, n, bid, ask)
+            except Exception:  # noqa: BLE001 - watching must never stop a trade
+                logger.exception("steep watch: logging failed")
+
         # 1. SL — zone-bound formula (loosened-rules PR).
         sp_cfg = StrongPointConfig(
             sl_buffer_points=self.sl_manager_config.sl_buffer_points,
@@ -3710,6 +3734,39 @@ def _parse_pause_until(raw: object) -> datetime | None:
 
 def _stack_key(zone: Any) -> tuple[str, float, float]:
     return (zone.direction, round(float(zone.top), 2), round(float(zone.bottom), 2))
+
+
+def steep_approach_count(df: pd.DataFrame, direction: str, n: int = 12) -> int | None:
+    """How many of the last ``n`` CLOSED candles moved toward a zone: down
+    candles for a BUY zone, up candles for a SELL zone. ``df``'s last row is
+    the candle still forming. None if there aren't ``n`` closed candles."""
+    closed = df.iloc[:-1] if len(df) > 1 else df
+    if len(closed) < n:
+        return None
+    last = closed.iloc[-n:]
+    body = last["close"].to_numpy() - last["open"].to_numpy()
+    return int((body < 0).sum()) if direction == "BUY" else int((body > 0).sum())
+
+
+STEEP_WATCH_CSV = Path("logs") / "steep_watch.csv"
+
+
+def log_steep_watch(config: Any, zone: Any, zone_id: Any, n: int, bid: float, ask: float,
+                    path: Path | None = None) -> None:
+    """One line per steep-approach zone (watch only, 22 Dec 2026)."""
+    path = path or STEEP_WATCH_CSV
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = not path.exists()
+    with path.open("a", newline="") as fh:
+        w = csv.writer(fh)
+        if new:
+            w.writerow(["time_utc", "bot", "zone_id", "direction", "zone_bottom", "zone_top",
+                        "candles_into_zone_of_12", "bid", "ask"])
+        w.writerow([datetime.now(timezone.utc).isoformat(timespec="seconds"), config.bot_name, str(zone_id),
+                    zone.direction, f"{float(zone.bottom):.2f}", f"{float(zone.top):.2f}", n,
+                    f"{bid:.2f}", f"{ask:.2f}"])
+    logger.info(f"steep watch: {zone.direction} zone {float(zone.bottom):.2f}-{float(zone.top):.2f}, "
+                f"{n} of the last 12 M5 candles moved into it (logged only, trade unchanged)")
 
 
 def _zone_key_from_validated(

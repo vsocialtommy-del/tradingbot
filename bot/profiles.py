@@ -327,6 +327,10 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # 12-month replay, FTMO candles, £50: +£2,279 vs +£2,082,
                           # win 51% vs 48%, drawdown -£242 vs -£254 (50%: +£2,168).
                           m5_sl_zone_pct=0.40,
+                          # 22 Dec 2026 (Tommy): WATCH only. M5 zones price charges
+                          # into (9+ of the last 12 M5 candles toward the zone) are
+                          # logged to logs/steep_watch.csv; trades are unchanged.
+                          m5_steep_watch=9,
                           # 18 Dec 2026 (Tommy): M1 zones need a leg out of
                           # the base of 1.5+ zone heights. 12-month replay on
                           # FTMO candles: M1 276 trades +£1,281 (66.7% win)
