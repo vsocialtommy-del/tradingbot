@@ -9,10 +9,11 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
   any entry price has already passed goes in at market (not past his SL)
 * one visit only: once price has touched his zone and an M1 candle closes back
   out of it, the 20% order is cancelled; we never wait for it to come back
-* his SL is the M5 rule, as he trades it: out only when an M5 candle opens
-  AND closes past his SL (the bot checks every closed M5 candle). The SL
-  sitting at the broker is a backup 10 pts past his SL, only there in case
-  the bot stops; it was never touched in the backtest
+* his SL (22 Dec 2026, Tommy): a plain SL is a hard stop at the broker on
+  his number. Only when he writes "M5 close" (in the signal, or edited in
+  later while we're still in) is it the M5 rule: out when an M5 candle opens
+  AND closes past his SL, with a backup broker SL 10 pts past it. While his
+  SL isn't given yet, the stand-in SL works the M5 way too
 * £100 risk is measured to his SL; TP at his TP1 (TP open: 4 pts past the
   zone edge)
 * orders still waiting are cancelled at his first follow-up message or after 4 h
@@ -38,7 +39,7 @@ from typing import Any, Protocol
 from loguru import logger
 
 from bot.fendi.paper import PaperBook
-from bot.fendi.parse import Signal, levels_only, parse_levels, parse_signal, reply_kind
+from bot.fendi.parse import M5_CLOSE, Signal, levels_only, parse_levels, parse_signal, reply_kind
 
 SYMBOL = "XAUUSD"
 RISK_GBP = 100.0
@@ -73,6 +74,10 @@ class Leg:
     done: bool = False
 
 
+def _m5(text: str) -> bool:
+    return bool(M5_CLOSE.search((text or "").upper()))
+
+
 @dataclass
 class Live:
     """One of his signals the demo is trading."""
@@ -98,6 +103,19 @@ class Live:
     tp_given: bool = True     # False: TP is 4 pts past the zone until his arrives
     line: bool = False        # 22 Dec 2026: one price only, the whole entry on that line
     tp_armed: bool = False    # price has been on the zone side of his TP since he posted
+    m5_close: bool = False    # 22 Dec 2026: he wrote "M5 close" (else his SL is a hard stop)
+
+    @property
+    def hard(self) -> bool:
+        """His SL sits at the broker as a hard stop (a plain SL he gave)."""
+        return self.sl_given and not self.m5_close
+
+    def broker_sl(self) -> float:
+        return round(self.sl if self.hard else self.sl - self.d * BACKUP_PTS, 2)
+
+    def stop_text(self) -> str:
+        return (f"hard SL {self.sl:g}" if self.hard
+                else f"out on an M5 open+close past {self.sl:g}, backup SL {self.backup:g}")
 
     @property
     def d(self) -> int:
@@ -151,7 +169,7 @@ class FendiTrader:
             if reply_to is not None and reply_to in self.live:
                 lv = self.live[reply_to]
                 if levels_only(text):                     # "SL 3631 TP1 3645" as a reply
-                    self._update_levels(lv, *parse_levels(text), "his reply")
+                    self._update_levels(lv, *parse_levels(text), "his reply", _m5(text))
                 else:
                     self._on_reply(lv, text)
             elif reply_to is None:
@@ -167,12 +185,13 @@ class FendiTrader:
                     self.paper.levels(psame, sig.sl if sig.sl_given else None, sig.tp1)
                 elif same is not None:                      # the zone again, now with levels
                     self.seen.add(msg_id)
-                    self._update_levels(same, sig.sl if sig.sl_given else None, sig.tp1, "his repost")
+                    self._update_levels(same, sig.sl if sig.sl_given else None, sig.tp1, "his repost",
+                                        sig.m5_close)
                 elif sig is not None:
                     self.seen.add(msg_id)
                     self._on_signal(msg_id, sig, when)
                 elif levels_only(text) and (lv := self._waiting_for_levels(when)) is not None:
-                    self._update_levels(lv, *parse_levels(text), "his next message")
+                    self._update_levels(lv, *parse_levels(text), "his next message", _m5(text))
                 else:
                     logger.info(f"fendi: message {msg_id} not a signal: {text[:70]!r}")
             elif self.paper is not None and self.paper.has(reply_to):   # a paper (risky) one
@@ -202,7 +221,7 @@ class FendiTrader:
                 sl, tp = parse_levels(text)
                 if sig is not None:
                     sl, tp = (sig.sl if sig.sl_given else None), sig.tp1
-                self._update_levels(self.live[msg_id], sl, tp, "his edit")
+                self._update_levels(self.live[msg_id], sl, tp, "his edit", _m5(text))
             elif reply_to is None and msg_id not in self.seen:
                 sig = parse_signal(text)
                 if sig is not None:                       # became a signal when he edited it
@@ -211,7 +230,7 @@ class FendiTrader:
                 else:
                     logger.info(f"fendi: edited message {msg_id} not a signal: {text[:70]!r}")
             elif reply_to is not None and reply_to in self.live and levels_only(text):
-                self._update_levels(self.live[reply_to], *parse_levels(text), "his edited reply")
+                self._update_levels(self.live[reply_to], *parse_levels(text), "his edited reply", _m5(text))
         finally:
             self.save()
 
@@ -256,16 +275,17 @@ class FendiTrader:
         lv.line, lv.top, lv.bottom = False, sig.top, sig.bottom
         if filled:
             lv.note = "line filled before his zone"
-            self._update_levels(lv, sig.sl if sig.sl_given else None, sig.tp1, how)
+            self._update_levels(lv, sig.sl if sig.sl_given else None, sig.tp1, how, sig.m5_close)
             logger.info(f"fendi: {lv.msg_id} became {sig.bottom:g}-{sig.top:g} ({how}); line entry already filled, kept")
             return
         lv.near, lv.entry = sig.near, sig.entry
         lv.sl, lv.sl_given = sig.sl, sig.sl_given
+        lv.m5_close = lv.m5_close or sig.m5_close
         lv.tp, lv.tp_given = sig.tp, sig.tp1 is not None
-        lv.backup = round(sig.sl - lv.d * BACKUP_PTS, 2)
+        lv.backup = lv.broker_sl()
         bits = self._place_zone_legs(lv)
         logger.info(f"fendi: {lv.msg_id} line became zone {sig.bottom:g}-{sig.top:g} ({how}): "
-                    f"{' + '.join(bits) or 'nothing placed'}; SL {lv.sl:g}, backup {lv.backup:g}, TP {lv.tp:g}")
+                    f"{' + '.join(bits) or 'nothing placed'}; {lv.stop_text()}, TP {lv.tp:g}")
 
     def _place_zone_legs(self, lv: Live) -> list[str]:
         """0.01 at the zone edge + the rest of £risk 20% in (limit, or market
@@ -311,7 +331,8 @@ class FendiTrader:
                 best = lv
         return best
 
-    def _update_levels(self, lv: Live, sl: float | None, tp: float | None, how: str) -> None:
+    def _update_levels(self, lv: Live, sl: float | None, tp: float | None, how: str,
+                       m5_close: bool = False) -> None:
         """His SL / TP arrived after the zone: move to them. Orders still
         waiting are re-placed sized to £risk at his SL; filled ones keep
         their size (so the risk to his SL can be a bit over £risk)."""
@@ -319,10 +340,13 @@ class FendiTrader:
             return
         d = lv.d
         bits = []
+        if m5_close and not lv.m5_close:            # he made it "M5 close"
+            lv.m5_close = True
+            bits.append("M5 close")
         if sl is not None and abs(sl - lv.sl) > 1e-9 and (sl - (lv.bottom if d == 1 else lv.top)) * d <= 0:
             lv.sl, lv.sl_given = sl, True
-            lv.backup = round(sl - d * BACKUP_PTS, 2)
-            bits.append(f"SL {sl:g} (backup {lv.backup:g})")
+            bits.append(f"SL {sl:g}")
+        lv.backup = lv.broker_sl()
         if tp is not None and abs(tp - lv.tp) > 1e-9 and (tp - lv.near) * d > 0:
             lv.tp, lv.tp_given = tp, True
             bits.append(f"TP {tp:g}")
@@ -356,7 +380,7 @@ class FendiTrader:
                     g.ticket = self.broker.place_limit_order(SYMBOL, lv.direction, size, g.entry,
                                                              sl=lv.backup, tp=lv.tp, comment=comment)
                 g.lots = size
-        logger.info(f"fendi: {lv.msg_id} levels from {how}: {', '.join(bits)}; "
+        logger.info(f"fendi: {lv.msg_id} levels from {how}: {', '.join(bits)} ({lv.stop_text()}); "
                     f"{len(filled)} open, {len(waiting)} waiting re-placed")
 
     def _on_signal(self, msg_id: int, sig: Signal, when: datetime) -> None:
@@ -384,13 +408,13 @@ class FendiTrader:
                 return
             lots = max(0.01, math.floor(self.risk / per_lot * 100) / 100)
             lv = Live(msg_id, sig.direction, sig.near, sig.near, sig.sl, sig.tp, when.isoformat(),
-                      backup=round(sig.sl - d * BACKUP_PTS, 2), top=sig.top, bottom=sig.bottom,
-                      sl_given=sig.sl_given, tp_given=sig.tp1 is not None, line=True)
+                      top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given,
+                      tp_given=sig.tp1 is not None, line=True, m5_close=sig.m5_close)
+            lv.backup = lv.broker_sl()
             txt = self._place_leg(lv, "line", sig.near, lots, here)
             lv.touched = (here - sig.near) * d <= 0
             self.live[msg_id] = lv
-            logger.info(f"fendi: {tag} TP {sig.tp:g}: {txt}; out on an M5 open+close past {sig.sl:g}, "
-                        f"backup SL {lv.backup:g}")
+            logger.info(f"fendi: {tag} TP {sig.tp:g}: {txt}; {lv.stop_text()}")
             return
         near, e20 = sig.near, sig.entry
         top_loss = self.broker.calc_loss_per_lot(SYMBOL, sig.direction, near, sig.sl)
@@ -400,9 +424,10 @@ class FendiTrader:
             return
         rest = self.risk - TOP_LOTS * top_loss
         lots = max(0.01, math.floor(rest / per_lot * 100) / 100)
-        backup = round(sig.sl - d * BACKUP_PTS, 2)
-        lv = Live(msg_id, sig.direction, near, e20, sig.sl, sig.tp, when.isoformat(), backup=backup,
-                  top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given, tp_given=sig.tp1 is not None)
+        lv = Live(msg_id, sig.direction, near, e20, sig.sl, sig.tp, when.isoformat(),
+                  top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given, tp_given=sig.tp1 is not None,
+                  m5_close=sig.m5_close)
+        backup = lv.backup = lv.broker_sl()
         bits = []
         for name, price, size in (("top", near, TOP_LOTS), ("20", e20, lots)):
             comment = f"fendi:{msg_id}:{name}"
@@ -417,8 +442,7 @@ class FendiTrader:
             lv.legs.append(Leg(name, t, price, size))
         lv.touched = (here - near) * d <= 0
         self.live[msg_id] = lv
-        logger.info(f"fendi: {tag} TP {sig.tp:g}: {' + '.join(bits)}; out on an M5 open+close "
-                    f"past {sig.sl:g}, backup SL {backup:g}")
+        logger.info(f"fendi: {tag} TP {sig.tp:g}: {' + '.join(bits)}; {lv.stop_text()}")
 
     def _running_cancels(self, text: str, when: datetime) -> None:
         """22 Dec 2026 (Tommy): "Gold Sell Running +100pips" as a reply to an
@@ -482,7 +506,7 @@ class FendiTrader:
                     if expired:
                         self._cancel(g, "not filled within 4 hours"); changed = True
             for g, pos in filled:
-                if not g.be:
+                if not g.be and not lv.hard:              # a hard SL sits at the broker
                     if m5 is None:
                         m5 = self.broker.get_ohlc(SYMBOL, "M5", 3)
                     changed |= self._m5_rule(lv, g, pos, m5)

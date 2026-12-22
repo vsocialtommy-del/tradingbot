@@ -106,7 +106,7 @@ def test_top_001_and_rest_at_20pct_backup_sl(tmp_path):
     (k1, _, lots1, p1, sl1, tp1), (k2, _, lots2, p2, sl2, tp2) = orders(b)
     assert (k1, p1, lots1) == ("limit", 3700, 0.01)              # top of his zone
     assert (k2, p2) == ("limit", 3701.6)                          # 20% in
-    assert sl1 == sl2 == 3710 + BACKUP_PTS and tp1 == tp2 == 3696
+    assert sl1 == sl2 == 3710 and tp1 == tp2 == 3696               # plain SL: hard stop on his number
     # £100 in total to HIS SL: 0.01 x 10 pts = £7.58, the rest over 8.4 pts
     assert lots2 == 0.14
 
@@ -154,7 +154,7 @@ def test_stays_if_price_still_in_zone(tmp_path):
 
 def test_m5_rule_needs_open_and_close_past_his_sl(tmp_path):
     t, b = trader(tmp_path, 3703.0, 3703.3)                       # both at market
-    t.on_message(1, SELL, NOW, None)
+    t.on_message(1, SELL + " (M5 Close)", NOW, None)
     b.bars = _bars([(3708, 3709), (3709.0, 3711.0), (3711, 3711)])
     t.tick(NOW)
     assert not any(c[0] == "close" for c in b.calls)
@@ -200,7 +200,7 @@ def test_state_survives_restart(tmp_path):
     t.on_message(5, SELL, NOW, None)
     t2 = FendiTrader(b, tmp_path / "state.json")
     t2.load()
-    assert t2.last_msg_id == 5 and t2.live[5].backup == 3720 and len(t2.live[5].legs) == 2
+    assert t2.last_msg_id == 5 and t2.live[5].backup == 3710 and len(t2.live[5].legs) == 2
     t2.on_message(5, SELL, NOW, None)                    # same message again: ignored
     assert len(orders(b)) == 2
 
@@ -299,10 +299,10 @@ def test_edit_adds_sl_tp_before_fill_resizes_orders(tmp_path):
     lots_before = orders(b)[1][2]
     t.on_edit(1, "Gold buy\n3641-3633\nSL 3629 TP1 3650", NOW, None)
     lv = t.live[1]
-    assert lv.sl == 3629 and lv.sl_given and lv.tp == 3650 and lv.backup == 3619
+    assert lv.sl == 3629 and lv.sl_given and lv.tp == 3650 and lv.backup == 3629
     assert ("cancel", 101) in b.calls and ("cancel", 102) in b.calls
     new = orders(b)[2:]
-    assert [o[3] for o in new] == [3641.0, 3639.4] and all(o[4] == 3619 and o[5] == 3650 for o in new)
+    assert [o[3] for o in new] == [3641.0, 3639.4] and all(o[4] == 3629 and o[5] == 3650 for o in new)
     assert new[1][2] < lots_before                      # wider stop, smaller size, still ~£100
 
 
@@ -311,7 +311,7 @@ def test_separate_message_with_sl_moves_open_trade(tmp_path):
     t.on_message(1, ZONE_ONLY, NOW, None)
     b.fill()
     t.on_message(2, "SL 3630", NOW, None)
-    assert t.live[1].sl == 3630 and ("modify", 101, 3620) in b.calls and ("modify", 102, 3620) in b.calls
+    assert t.live[1].sl == 3630 and ("modify", 101, 3630) in b.calls and ("modify", 102, 3630) in b.calls
 
 
 def test_reply_with_levels_is_not_his_first_message(tmp_path):
@@ -470,7 +470,7 @@ def test_line_filled_before_his_zone_is_kept(tmp_path):
     b.fill()
     t.on_edit(1, "GOLD SELL SLOWLY 3610-3620 SL 3621", NOW, None)
     assert len(orders(b)) == 1                                     # no new entries
-    assert t.live[1].sl == 3621 and ("modify", 101, 3631) in b.calls
+    assert t.live[1].sl == 3621 and ("modify", 101, 3621) in b.calls
 
 
 def test_line_then_his_sl_resizes_the_waiting_order(tmp_path):
@@ -479,7 +479,7 @@ def test_line_then_his_sl_resizes_the_waiting_order(tmp_path):
     before = orders(b)[0][2]
     t.on_edit(1, "GOLD SELL SLOWLY 3610 SL 3615", NOW, None)
     after = orders(b)[1]
-    assert after[3] == 3610 and after[4] == 3625 and after[2] > before   # tighter stop, bigger size, ~£100
+    assert after[3] == 3610 and after[4] == 3615 and after[2] > before   # tighter stop, bigger size, ~£100
 
 
 def test_zone_reposted_as_new_message_upgrades_the_line(tmp_path):
