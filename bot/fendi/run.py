@@ -63,7 +63,31 @@ def _dashboard():
         return None
 
 
-def _status(mt5, trader, listener_on: bool, started: datetime, risk: float) -> dict:
+def _today(rows: list[dict], now: datetime, floating: float) -> dict:
+    """The card's Today line: Fendi trades closed today (dashboard day), both
+    entries of one signal counted as one trade, like the calendar."""
+    from bot.dashboard.bridge import calendar_day
+    day = calendar_day(now).isoformat()
+    by_signal: dict[str, float] = {}
+    for r in sorted(rows, key=lambda r: r["close_time"]):
+        if r.get("trading_day") == day:
+            k = r.get("setup_key") or str(r.get("position_id"))
+            by_signal[k] = by_signal.get(k, 0.0) + float(r.get("profit") or 0.0)
+    results = list(by_signal.values())
+    streak = 0
+    for p in reversed(results):
+        if p >= 0:
+            break
+        streak += 1
+    return {"trading_day": day, "realised": round(sum(results), 2),
+            "floating": round(floating, 2), "trades": len(results),
+            "wins": sum(1 for p in results if p > 0),
+            "losses": sum(1 for p in results if p < 0),
+            "loss_streak": streak, "blocked": False, "blocked_reason": None}
+
+
+def _status(mt5, trader, listener_on: bool, started: datetime, risk: float,
+            offset: timedelta | None = None) -> dict:
     data: dict = {
         "bot": "M5", "label": LABEL, "mode": "fendi", "timeframe": "Telegram",
         "calendar_from": CALENDAR_FROM,
@@ -88,6 +112,13 @@ def _status(mt5, trader, listener_on: bool, started: datetime, risk: float) -> d
                            "equity": round(float(a.get("equity", 0.0)), 2)}
     except Exception:  # noqa: BLE001
         data["account"] = None
+    if offset is not None:   # the Today line (22 Dec 2026: it showed "–")
+        try:
+            floating = sum(float(p.get("profit", 0.0) or 0.0)
+                           for p in mt5.get_open_positions(symbol=SYMBOL))
+            data["today"] = _today(_closed_rows(mt5, offset), datetime.now(timezone.utc), floating)
+        except Exception:  # noqa: BLE001
+            pass
     return data
 
 
@@ -158,7 +189,9 @@ def run() -> None:
             last_status = now
             try:
                 on = bool(listener and listener.is_alive())
-                dash.write_status(_status(mt5, trader, on, started, risk), datetime.now(timezone.utc))
+                offset = offset or _broker_offset(mt5)
+                dash.write_status(_status(mt5, trader, on, started, risk, offset),
+                                  datetime.now(timezone.utc))
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"fendi: dashboard status failed ({exc})")
         if dash is not None and now - last_sync >= 60:

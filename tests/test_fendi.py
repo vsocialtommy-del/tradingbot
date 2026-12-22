@@ -518,3 +518,20 @@ def test_running_leaves_filled_trades_alone(tmp_path):
     b.fill()
     t.on_message(2, "Gold Sell Running another +100pips", NOW, 99)
     assert not [c for c in b.calls if c[0] in ("cancel", "close")]
+
+
+# --- 22 Dec 2026: the Golden Results Signal card's Today line ----------------
+def test_today_line_counts_each_signal_once():
+    from bot.fendi.run import _today
+    now = datetime(2026, 12, 22, 15, 0, tzinfo=timezone.utc)
+    rows = [
+        {"setup_key": "fendi10265", "profit": 30.0, "close_time": "2026-12-22T07:00:00+00:00", "trading_day": "2026-12-22"},
+        {"setup_key": "fendi10270", "profit": -15.0, "close_time": "2026-12-22T14:46:00+00:00", "trading_day": "2026-12-22"},
+        {"setup_key": "fendi10270", "profit": -200.0, "close_time": "2026-12-22T14:46:00+00:00", "trading_day": "2026-12-22"},
+        {"setup_key": "fendi10250", "profit": 99.0, "close_time": "2026-12-21T10:00:00+00:00", "trading_day": "2026-12-21"},
+    ]
+    t = _today(rows, now, floating=12.345)
+    assert t["trading_day"] == "2026-12-22"
+    assert t["realised"] == -185.0 and t["trades"] == 2
+    assert (t["wins"], t["losses"], t["loss_streak"]) == (1, 1, 1)
+    assert t["floating"] == 12.35 and t["blocked"] is False
