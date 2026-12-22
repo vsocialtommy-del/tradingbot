@@ -563,6 +563,7 @@ class Bot:
                 self.config.plan.state_file, self.config.plan.drawdown_steps,
             )
             self.runner_trail.trail_for = self._trail_for_setup
+            self.runner_trail.target_for = self._target_for_setup
         # Phone dashboard (Nov 2026): status / calendar / live settings.
         self.dashboard = DashboardBridge(supabase, self.config.bot_name)
         self.notifier: TradeNotifier | None = None
@@ -1724,6 +1725,12 @@ class Bot:
             tf = self.config.ohlc_timeframe
         self._setup_tf[key] = tf
         return tf
+
+    def _target_for_setup(self, setup: Any) -> float | None:
+        plan = self.config.plan
+        if plan is not None and self._setup_timeframe(setup) == "M5":
+            return plan.m5_entries.runner_target_r
+        return self.config.xautism_entries.runner_target_r
 
     def _trail_for_setup(self, setup: Any) -> float:
         plan = self.config.plan

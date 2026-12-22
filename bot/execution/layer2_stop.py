@@ -87,6 +87,11 @@ class XautismEntryConfig:
     """Trailing distance in price ($4 = 400 MT5 points on gold). Starts
     only once TP1 is reached; never worse than the runner's entry."""
 
+    runner_target_r: float | None = None
+    """Runner target (22 Dec 2026 test): when TP1 is hit the runner gets a
+    broker TP this many R from the entry edge (R = entry edge to the
+    planned SL). None = no target, the trail alone closes it."""
+
     runner_trail_step: float = 0.10
     """Only move the broker SL when the trail has improved by at least
     this much (avoids a modify request every tick)."""

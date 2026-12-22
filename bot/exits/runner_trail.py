@@ -111,6 +111,9 @@ class RunnerTrailManager:
         self._symbol = symbol
         self._runners: dict[UUID, _Runner] = {}
         self._failed: set[tuple[int, float]] = set()
+        self.target_for: Any = None
+        """Optional ``setup -> runner target in R`` (Claude's plan: from the
+        M5 settings for M5 setups). None = ``runner_target_r``."""
         self.trail_for: Any = None
         """Optional ``setup -> trail points`` (Claude's plan: M5 setups
         trail 4 pts, M1 setups 2 pts). None = ``runner_trail_points``."""
@@ -145,6 +148,23 @@ class RunnerTrailManager:
             except Exception:
                 logger.exception(f"runner: trail lookup failed for {setup.id}")
         return self._config.runner_trail_points
+
+    def _target(self, setup: Setup) -> float | None:
+        """The runner's broker TP: ``runner_target_r`` R from the entry edge."""
+        r = self._config.runner_target_r
+        if self.target_for is not None:
+            try:
+                r = self.target_for(setup)
+            except Exception:
+                logger.exception(f"runner: target lookup failed for {setup.id}")
+        if not r or setup.planned_sl_price is None or setup.planned_layer1_price is None:
+            return None
+        edge = float(setup.planned_layer1_price)
+        risk = abs(edge - float(setup.planned_sl_price))
+        if risk <= 0:
+            return None
+        d = 1 if setup.direction == "BUY" else -1
+        return round(edge + d * r * risk, 2)
 
     def check_live(
         self, bid: float, ask: float,
@@ -315,6 +335,14 @@ class RunnerTrailManager:
                 logger.info(f"runner: breakeven {entry:.2f} inside the spread, SL to {sl:.2f} for now "
                             f"({t.mt5_ticket})")
             self._move_sl(t.mt5_ticket, sl)  # type: ignore[arg-type]
+
+        target = self._target(setup)
+        if target is not None:
+            for t in runners:
+                try:
+                    self._mt5.modify_order(t.mt5_ticket, tp=target)  # type: ignore[arg-type]
+                except Exception as exc:
+                    logger.warning(f"runner: target {target:.2f} rejected for {t.mt5_ticket}: {exc}")
 
         self._runners[setup.id] = _Runner(best=price)
         who = ", ".join(f"L{t.layer_number} {t.lot_size} lots" for t in runners) or "none"
