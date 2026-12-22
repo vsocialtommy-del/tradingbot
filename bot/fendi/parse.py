@@ -14,6 +14,8 @@ _GOOD_REPLY = re.compile(r"RUNNING|TP1|TP 1|PIPS|PROFIT|💵|HIT")
 
 DEPTH = 0.20          # whole position goes in 20% into his zone
 TP_OPEN_PTS = 4.0     # TP when he leaves TP open: 4 pts past the zone edge
+LINE_SL_PTS = 10.0    # one-price signal: stop 10 pts past his line until his SL arrives
+_ONE_PRICE = re.compile(r"(?<![\d.])" + _PRICE + r"(?![\d.])")
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,7 @@ class Signal:
     tp1: float | None     # None = "TP open"
     risky: bool
     sl_given: bool = True  # False: he posted the zone first; SL = the zone's far edge for now
+    line: bool = False     # one price only ("GOLD SELL 3610"): the whole entry goes on that line
 
     @property
     def near(self) -> float:
@@ -46,7 +49,9 @@ def parse_signal(text: str) -> Signal | None:
     """A Fendi signal ("Gold Sell 3700 - 3708 SL 3710 TP1 3696 ...") or None.
     Needs a direction and a zone. 21 Dec 2026 (Tommy): he often posts the zone
     first ("Gold buy 3641-3633") and the SL / TP later, so with no SL the
-    zone's far edge is the SL until his arrives."""
+    zone's far edge is the SL until his arrives. 22 Dec 2026: one price on its
+    own ("GOLD SELL SLOWLY 3610") is his entry line; with no SL the stop is
+    10 pts past it until his arrives."""
     u = (text or "").upper()
     if "BUY" in u and "SELL" not in u:
         d = "BUY"
@@ -57,21 +62,34 @@ def parse_signal(text: str) -> Signal | None:
     if "RUNNING" in u or "TP1 HIT" in u:
         return None
     z, s = _ZONE.search(u), _SL.search(u)
-    if not z:
-        return None
-    a, b = float(z.group(1)), float(z.group(2))
-    top, bottom = max(a, b), min(a, b)
-    if top - bottom <= 0 or top - bottom > 40:
-        return None
+    line = False
+    if z:
+        a, b = float(z.group(1)), float(z.group(2))
+        top, bottom = max(a, b), min(a, b)
+        if top - bottom <= 0 or top - bottom > 40:
+            return None
+    else:
+        # 22 Dec 2026 (Tommy): "GOLD SELL SLOWLY 3610" - one price is his entry line
+        rest = _TP1.sub(" ", _SL.sub(" ", u))
+        prices = _ONE_PRICE.findall(rest)
+        if len(prices) != 1:
+            return None
+        top = bottom = float(prices[0])
+        line = True
     sl_given = s is not None
-    sl = float(s.group(1)) if s else (bottom if d == "BUY" else top)
+    if s:
+        sl = float(s.group(1))
+    elif line:
+        sl = top + LINE_SL_PTS if d == "SELL" else bottom - LINE_SL_PTS
+    else:
+        sl = bottom if d == "BUY" else top
     if sl_given and ((d == "BUY" and sl >= bottom) or (d == "SELL" and sl <= top)):
         return None
     t = _TP1.search(u)
     tp1 = float(t.group(1)) if t else None
     if tp1 is not None and ((d == "BUY" and tp1 <= top) or (d == "SELL" and tp1 >= bottom)):
         tp1 = None
-    return Signal(d, top, bottom, sl, tp1, bool(_RISKY.search(u)), sl_given)
+    return Signal(d, top, bottom, sl, tp1, bool(_RISKY.search(u)), sl_given, line)
 
 
 _UPDATE_WORDS = re.compile(r"RUNNING|PIPS|PROFIT|💵|HIT|RISK|FAIL|APOLOG|CLOSE")

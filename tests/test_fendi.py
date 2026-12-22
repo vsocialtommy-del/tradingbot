@@ -418,3 +418,73 @@ def test_paper_survives_restart(tmp_path):
     t2 = FendiTrader(b, tmp_path / "state.json")
     t2.load()
     assert t2.paper.has(1) and t2.paper.trades[1].legs[1].price == 3655.4
+
+
+# --- 22 Dec 2026: one price on its own is his entry line ----------------------
+LINE = "GOLD SELL SLOWLY \n\n3610"
+
+
+def test_parse_one_price_is_his_line():
+    s = parse_signal(LINE)
+    assert (s.direction, s.top, s.bottom, s.line, s.sl, s.sl_given) == ("SELL", 3610, 3610, True, 3620, False)
+    assert s.entry == s.near == 3610 and s.tp == 3606
+    b = parse_signal("Gold buy 3610.5 SL 3601 TP1 3620")
+    assert b.line and b.sl == 3601 and b.sl_given and b.tp1 == 3620 and b.entry == 3610.5
+    assert parse_signal("Gold Sell Running +100Pips") is None
+    assert parse_signal("Gold sell 3610 3615 3620") is None       # several loose prices: not a line
+
+
+def test_line_puts_the_whole_risk_on_the_line(tmp_path):
+    t, b = trader(tmp_path, 3605.0, 3605.3)
+    t.on_message(1, LINE, NOW, None)
+    (o,) = orders(b)
+    kind, d, lots, price, sl, tp = o
+    assert (kind, d, price, sl, tp) == ("limit", "SELL", 3610, 3620 + BACKUP_PTS, 3606)
+    assert 92 < lots * 10 * 100 / 1.32 <= 100                     # ~£100 to the stop 10 pts away (rounded down)
+    lv = t.live[1]
+    assert lv.line and lv.sl == 3620 and not lv.sl_given
+
+
+def test_line_in_price_already_takes_it_at_market(tmp_path):
+    t, b = trader(tmp_path, 3611.0, 3611.3)
+    t.on_message(1, LINE, NOW, None)
+    assert orders(b)[0][0] == "market"
+
+
+def test_line_edited_into_zone_switches_to_zone_rules(tmp_path):
+    t, b = trader(tmp_path, 3605.0, 3605.3)
+    t.on_message(1, LINE, NOW, None)
+    t.on_edit(1, "GOLD SELL SLOWLY \n\n3610-3620", NOW, None)
+    assert ("cancel", 101) in b.calls
+    new = orders(b)[1:]
+    assert [(o[0], o[3]) for o in new] == [("limit", 3610.0), ("limit", 3612.0)] and new[0][2] == 0.01
+    lv = t.live[1]
+    assert not lv.line and (lv.bottom, lv.top, lv.sl) == (3610, 3620, 3620) and lv.backup == 3630
+    t.on_edit(1, "GOLD SELL SLOWLY \n\n3610-3620\n\nSL 3621", NOW, None)
+    assert t.live[1].sl == 3621                                     # his SL still lands after
+
+
+def test_line_filled_before_his_zone_is_kept(tmp_path):
+    t, b = trader(tmp_path, 3605.0, 3605.3)
+    t.on_message(1, LINE, NOW, None)
+    b.fill()
+    t.on_edit(1, "GOLD SELL SLOWLY 3610-3620 SL 3621", NOW, None)
+    assert len(orders(b)) == 1                                     # no new entries
+    assert t.live[1].sl == 3621 and ("modify", 101, 3631) in b.calls
+
+
+def test_line_then_his_sl_resizes_the_waiting_order(tmp_path):
+    t, b = trader(tmp_path, 3605.0, 3605.3)
+    t.on_message(1, LINE, NOW, None)
+    before = orders(b)[0][2]
+    t.on_edit(1, "GOLD SELL SLOWLY 3610 SL 3615", NOW, None)
+    after = orders(b)[1]
+    assert after[3] == 3610 and after[4] == 3625 and after[2] > before   # tighter stop, bigger size, ~£100
+
+
+def test_zone_reposted_as_new_message_upgrades_the_line(tmp_path):
+    t, b = trader(tmp_path, 3605.0, 3605.3)
+    t.on_message(1, LINE, NOW, None)
+    t.on_message(2, "Gold sell 3610-3620 SL 3621 TP1 3600", NOW, None)
+    assert 2 not in t.live and t.live[1].top == 3620 and t.live[1].sl == 3621
+    assert len(orders(b)) == 3                                     # line, then top + 20%

@@ -16,6 +16,9 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 * £100 risk is measured to his SL; TP at his TP1 (TP open: 4 pts past the
   zone edge)
 * orders still waiting are cancelled at his first follow-up message or after 4 h
+* one price on its own ("GOLD SELL SLOWLY 3610", 22 Dec 2026): the whole
+  £100 goes on that line, stop 10 pts past it until his SL arrives; if he
+  then edits it into a zone, orders not yet filled switch to the zone rules
 * his first follow-up (a reply to the signal): "risk hit" / "failed" closes
   everything; anything else moves each filled entry's SL to its own break
   even if that entry is in profit then (if not, his M5 rule stays)
@@ -89,6 +92,7 @@ class Live:
     bottom: float = 0.0
     sl_given: bool = True     # False: SL is the zone's far edge until his arrives
     tp_given: bool = True     # False: TP is 4 pts past the zone until his arrives
+    line: bool = False        # 22 Dec 2026: one price only, the whole entry on that line
 
     @property
     def d(self) -> int:
@@ -147,7 +151,11 @@ class FendiTrader:
                 sig = parse_signal(text)
                 same = self._same_zone(sig) if sig is not None else None
                 psame = self._paper_same_zone(sig) if sig is not None and same is None else None
-                if psame is not None:                     # a paper one posted again with levels
+                lsame = self._line_for_zone(sig, when) if sig is not None and same is None and psame is None else None
+                if lsame is not None:                     # his line, now posted as a zone
+                    self.seen.add(msg_id)
+                    self._line_to_zone(lsame, sig, "his repost")
+                elif psame is not None:                     # a paper one posted again with levels
                     self.seen.add(msg_id)
                     self.paper.levels(psame, sig.sl if sig.sl_given else None, sig.tp1)
                 elif same is not None:                      # the zone again, now with levels
@@ -179,6 +187,9 @@ class FendiTrader:
                 if sig is not None:
                     sl, tp = (sig.sl if sig.sl_given else None), sig.tp1
                 self.paper.levels(msg_id, sl, tp)
+            elif msg_id in self.live and self.live[msg_id].line and (sig := parse_signal(text)) is not None \
+                    and not sig.line and sig.direction == self.live[msg_id].direction:
+                self._line_to_zone(self.live[msg_id], sig, "his edit")
             elif msg_id in self.live:
                 sig = parse_signal(text)
                 sl, tp = parse_levels(text)
@@ -212,6 +223,73 @@ class FendiTrader:
                     and abs(lv.top - sig.top) < 0.01 and abs(lv.bottom - sig.bottom) < 0.01):
                 return lv
         return None
+
+    def _line_for_zone(self, sig: Signal, when: datetime) -> Live | None:
+        """A live one-price signal that this zone (posted within the hour) belongs to."""
+        if sig.line:
+            return None
+        for lv in self.live.values():
+            if (lv.line and not lv.done and not lv.replied and lv.direction == sig.direction
+                    and sig.bottom - 0.01 <= lv.near <= sig.top + 0.01
+                    and when - datetime.fromisoformat(lv.posted) <= timedelta(hours=1)):
+                return lv
+        return None
+
+    def _line_to_zone(self, lv: Live, sig: Signal, how: str) -> None:
+        """He turned his one-price line into a zone: orders not yet filled move
+        to the zone rules (0.01 at the top + the rest 20% in); a filled line
+        entry stays as it is, with his SL / TP if he gave them."""
+        if lv.done:
+            return
+        filled = [(g, p) for g in self._legs(lv) if (p := self._position(g)) is not None]
+        for g in self._legs(lv):
+            if self._pending(g) is not None:
+                self.broker.cancel_pending_order(g.ticket)
+                g.done = True
+        lv.line, lv.top, lv.bottom = False, sig.top, sig.bottom
+        if filled:
+            lv.note = "line filled before his zone"
+            self._update_levels(lv, sig.sl if sig.sl_given else None, sig.tp1, how)
+            logger.info(f"fendi: {lv.msg_id} became {sig.bottom:g}-{sig.top:g} ({how}); line entry already filled, kept")
+            return
+        lv.near, lv.entry = sig.near, sig.entry
+        lv.sl, lv.sl_given = sig.sl, sig.sl_given
+        lv.tp, lv.tp_given = sig.tp, sig.tp1 is not None
+        lv.backup = round(sig.sl - lv.d * BACKUP_PTS, 2)
+        bits = self._place_zone_legs(lv)
+        logger.info(f"fendi: {lv.msg_id} line became zone {sig.bottom:g}-{sig.top:g} ({how}): "
+                    f"{' + '.join(bits) or 'nothing placed'}; SL {lv.sl:g}, backup {lv.backup:g}, TP {lv.tp:g}")
+
+    def _place_zone_legs(self, lv: Live) -> list[str]:
+        """0.01 at the zone edge + the rest of £risk 20% in (limit, or market
+        if price is already there)."""
+        d = lv.d
+        px = self.broker.get_current_price(SYMBOL)
+        here = px["ask"] if d == 1 else px["bid"]
+        if (here - lv.sl) * d <= 0:
+            lv.note = "price past his SL"
+            return []
+        top_loss = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.near, lv.sl)
+        per_lot = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.entry, lv.sl)
+        if not per_lot or not top_loss:
+            return []
+        lots = max(0.01, math.floor((self.risk - TOP_LOTS * top_loss) / per_lot * 100) / 100)
+        bits = []
+        for name, price, size in (("top", lv.near, TOP_LOTS), ("20", lv.entry, lots)):
+            bits.append(self._place_leg(lv, name, price, size, here))
+        lv.touched = (here - lv.near) * d <= 0
+        return bits
+
+    def _place_leg(self, lv: Live, name: str, price: float, size: float, here: float) -> str:
+        comment = f"fendi:{lv.msg_id}:{name}"
+        if (here - price) * lv.d <= 0:                    # price already there: take it
+            t = self.broker.place_market_order(SYMBOL, lv.direction, size, sl=lv.backup, tp=lv.tp, comment=comment)
+            txt = f"{size:.2f} at market {here:.2f}"
+        else:
+            t = self.broker.place_limit_order(SYMBOL, lv.direction, size, price, sl=lv.backup, tp=lv.tp, comment=comment)
+            txt = f"{size:.2f} limit {price:.2f}"
+        lv.legs.append(Leg(name, t, price, size))
+        return txt
 
     def _waiting_for_levels(self, when: datetime) -> Live | None:
         """The newest live signal still on the zone-edge SL / open TP, from the
@@ -254,9 +332,14 @@ class FendiTrader:
             px = self.broker.get_current_price(SYMBOL)
             here = px["ask"] if d == 1 else px["bid"]
             for g in waiting:
-                size = TOP_LOTS if g.name == "top" else (
-                    max(0.01, math.floor((self.risk - TOP_LOTS * top_loss) / per_lot * 100) / 100)
-                    if per_lot else g.lots)
+                if g.name == "top":
+                    size = TOP_LOTS
+                elif not per_lot:
+                    size = g.lots
+                elif g.name == "line":                # the whole £risk on his line
+                    size = max(0.01, math.floor(self.risk / per_lot * 100) / 100)
+                else:
+                    size = max(0.01, math.floor((self.risk - TOP_LOTS * top_loss) / per_lot * 100) / 100)
                 self.broker.cancel_pending_order(g.ticket)
                 comment = f"fendi:{lv.msg_id}:{g.name}"
                 if (here - g.entry) * d <= 0:
@@ -270,8 +353,9 @@ class FendiTrader:
                     f"{len(filled)} open, {len(waiting)} waiting re-placed")
 
     def _on_signal(self, msg_id: int, sig: Signal, when: datetime) -> None:
-        tag = (f"{sig.direction} {sig.bottom:g}-{sig.top:g} SL {sig.sl:g}"
-               f"{'' if sig.sl_given else ' (zone edge, his SL not given yet)'}")
+        where = f"{sig.top:g} (one price: his line)" if sig.line else f"{sig.bottom:g}-{sig.top:g}"
+        tag = (f"{sig.direction} {where} SL {sig.sl:g}"
+               f"{'' if sig.sl_given else (' (10 pts past his line, his SL not given yet)' if sig.line else ' (zone edge, his SL not given yet)')}")
         if datetime.now(timezone.utc) - when > timedelta(minutes=10):
             logger.info(f"fendi: skipped old signal {tag} (posted {when:%H:%M} UTC)")
             return
@@ -285,6 +369,21 @@ class FendiTrader:
         here = px["ask"] if d == 1 else px["bid"]        # price we'd get now
         if (here - sig.sl) * d <= 0:
             logger.info(f"fendi: skipped {tag}: price {here:.2f} already past his SL")
+            return
+        if sig.line:                                      # 22 Dec 2026: the whole £risk on his line
+            per_lot = self.broker.calc_loss_per_lot(SYMBOL, sig.direction, sig.near, sig.sl)
+            if not per_lot:
+                logger.warning(f"fendi: skipped {tag}: can't price the SL")
+                return
+            lots = max(0.01, math.floor(self.risk / per_lot * 100) / 100)
+            lv = Live(msg_id, sig.direction, sig.near, sig.near, sig.sl, sig.tp, when.isoformat(),
+                      backup=round(sig.sl - d * BACKUP_PTS, 2), top=sig.top, bottom=sig.bottom,
+                      sl_given=sig.sl_given, tp_given=sig.tp1 is not None, line=True)
+            txt = self._place_leg(lv, "line", sig.near, lots, here)
+            lv.touched = (here - sig.near) * d <= 0
+            self.live[msg_id] = lv
+            logger.info(f"fendi: {tag} TP {sig.tp:g}: {txt}; out on an M5 open+close past {sig.sl:g}, "
+                        f"backup SL {lv.backup:g}")
             return
         near, e20 = sig.near, sig.entry
         top_loss = self.broker.calc_loss_per_lot(SYMBOL, sig.direction, near, sig.sl)
