@@ -351,11 +351,13 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           push_title="Claude FTMO", dashboard_trades_seconds=20.0,
                           # 27 Nov 2026: flat before the weekend (FTMO Standard).
                           friday_no_new_after="20:00", friday_close_at="21:45",
-                          # 8 Dec 2026 (Tommy): no new trades 13:00-15:00 UK. FTMO
-                          # history 25 Nov - 8 Dec: 6 setups there, 1 win 5 losses,
-                          # -£279 (US data / New York open, stops slipping to
-                          # -£57 average). Open trades keep running.
-                          no_new_trades_uk=(("13:00", "15:00"),))
+                          # 8 Dec 2026: no new trades 13:00-15:00 UK (6 setups there,
+                          # 1 win, -£279, stops slipping on US data). 22 Dec 2026
+                          # (Tommy): block removed, to judge on real trades instead.
+                          # All zones, last 12 months: 13:00-14:00 +0.30R a trade,
+                          # 14:00-15:00 -0.27R. Put it back with
+                          # no_new_trades_uk=(("13:00", "15:00"),).
+                          no_new_trades_uk=())
             # 17 Dec 2026 (Tommy): Claude FTMO's M1 zones at least 4 pts tall
             # (was 1). 12-month test on FTMO's own candles (M5 £100, M1 £50):
             # small M1 zones lose; M1 zones 4+ pts 354 trades +£367 (4 of 5

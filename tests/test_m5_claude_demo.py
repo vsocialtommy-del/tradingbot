@@ -25,7 +25,7 @@ def test_demo_copy_trades_exactly_like_claude_ftmo() -> None:
     # the plan itself is identical apart from where its peak is stored
     assert replace(demo.plan, state_file=real.plan.state_file) == real.plan
     assert demo.risk.risk_per_trade == 50.0
-    assert demo.no_new_trades_uk == (("13:00", "15:00"),)
+    assert demo.no_new_trades_uk == ()                 # block removed 22 Dec 2026
     assert demo.min_reward_frac_m1 == 0.3
 
 

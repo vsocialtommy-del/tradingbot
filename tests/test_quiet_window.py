@@ -62,6 +62,8 @@ def test_open_trades_not_closed(bot, mock_mt5, mocker) -> None:  # noqa: F811
     mock_mt5.close_position.assert_not_called()
 
 
-def test_only_the_ftmo_bot_has_it() -> None:
-    assert build_profile("m1", plan=True)[0].no_new_trades_uk == (("13:00", "15:00"),)
+def test_block_removed_22_dec_2026() -> None:
+    """Tommy removed Claude FTMO's 13:00-15:00 block (22 Dec 2026); the
+    window code stays for when it goes back on."""
+    assert build_profile("m1", plan=True)[0].no_new_trades_uk == ()
     assert build_profile("m5")[0].no_new_trades_uk == ()
