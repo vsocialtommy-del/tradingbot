@@ -15,6 +15,9 @@ _GOOD_REPLY = re.compile(r"RUNNING|TP1|TP 1|PIPS|PROFIT|💵|HIT")
 DEPTH = 0.20          # whole position goes in 20% into his zone
 TP_OPEN_PTS = 4.0     # TP when he leaves TP open: 4 pts past the zone edge
 LINE_SL_PTS = 10.0    # one-price signal: stop 10 pts past his line until his SL arrives
+# 22 Dec 2026 (Tommy): a plain SL is a hard stop on his number; only when he
+# writes "M5 close" (in the signal, or edited in later) is it the M5 rule
+M5_CLOSE = re.compile(r"M5\W{0,3}CLOS|CLOS\w*\W{0,3}M5")
 _ONE_PRICE = re.compile(r"(?<![\d.])" + _PRICE + r"(?![\d.])")
 
 
@@ -28,6 +31,7 @@ class Signal:
     risky: bool
     sl_given: bool = True  # False: he posted the zone first; SL = the zone's far edge for now
     line: bool = False     # one price only ("GOLD SELL 3610"): the whole entry goes on that line
+    m5_close: bool = False  # he wrote "M5 close": out on the M5 rule, not a hard stop
 
     @property
     def near(self) -> float:
@@ -89,7 +93,8 @@ def parse_signal(text: str) -> Signal | None:
     tp1 = float(t.group(1)) if t else None
     if tp1 is not None and ((d == "BUY" and tp1 <= top) or (d == "SELL" and tp1 >= bottom)):
         tp1 = None
-    return Signal(d, top, bottom, sl, tp1, bool(_RISKY.search(u)), sl_given, line)
+    return Signal(d, top, bottom, sl, tp1, bool(_RISKY.search(u)), sl_given, line,
+                  bool(M5_CLOSE.search(u)))
 
 
 _UPDATE_WORDS = re.compile(r"RUNNING|PIPS|PROFIT|💵|HIT|RISK|FAIL|APOLOG|CLOSE")
@@ -99,7 +104,8 @@ def levels_only(text: str) -> bool:
     """A message that just gives his SL / TP ("SL 3631 TP1 3645"), not a
     running / risk-hit update."""
     sl, tp = parse_levels(text)
-    return (sl is not None or tp is not None) and not _UPDATE_WORDS.search((text or "").upper())
+    u = M5_CLOSE.sub(" ", (text or "").upper())          # "SL 3604 (M5 close)" is still levels
+    return (sl is not None or tp is not None) and not _UPDATE_WORDS.search(u)
 
 
 def parse_levels(text: str) -> tuple[float | None, float | None]:
