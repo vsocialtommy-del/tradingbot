@@ -15,6 +15,9 @@ def test_parse_m5_close():
     assert parse_signal("Gold Sell 3700 - 3708 SL 3710 M5 close TP1 3696").m5_close
     assert not parse_signal(PLAIN).m5_close
     assert levels_only("SL 3712 (M5 Close)")
+    for words in ("M5", "(M5 Close)", "M5 Close below", "M5 Break and Close", "(SL M5 Close)", "M5 break"):
+        assert parse_signal(f"Gold Buy 4064 - 4056 SL 4055 {words} TP1 4067").m5_close, words
+    assert levels_only("SL 4055 M5 Break and Close")
 
 
 def test_plain_sl_is_a_hard_stop(tmp_path):
