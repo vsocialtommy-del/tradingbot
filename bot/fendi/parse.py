@@ -15,9 +15,10 @@ _GOOD_REPLY = re.compile(r"RUNNING|TP1|TP 1|PIPS|PROFIT|💵|HIT")
 DEPTH = 0.20          # whole position goes in 20% into his zone
 TP_OPEN_PTS = 4.0     # TP when he leaves TP open: 4 pts past the zone edge
 LINE_SL_PTS = 10.0    # one-price signal: stop 10 pts past his line until his SL arrives
-# 22 Dec 2026 (Tommy): a plain SL is a hard stop on his number; only when he
-# writes "M5 close" (in the signal, or edited in later) is it the M5 rule
-M5_CLOSE = re.compile(r"M5\W{0,3}CLOS|CLOS\w*\W{0,3}M5")
+# 22 Dec 2026 (Tommy): a plain SL is a hard stop on his number; when he writes
+# M5 at all ("M5 Close", "(M5 Close)", "M5 Close below", "M5 Break and Close",
+# or just "M5"), in the signal or edited in later, it is the M5 rule
+M5_CLOSE = re.compile(r"\bM5\b(?:\W{0,3}(?:BREAK|AND|CLOS\w*|BELOW|ABOVE))*")
 _ONE_PRICE = re.compile(r"(?<![\d.])" + _PRICE + r"(?![\d.])")
 
 
