@@ -488,3 +488,33 @@ def test_zone_reposted_as_new_message_upgrades_the_line(tmp_path):
     t.on_message(2, "Gold sell 3610-3620 SL 3621 TP1 3600", NOW, None)
     assert 2 not in t.live and t.live[1].top == 3620 and t.live[1].sl == 3621
     assert len(orders(b)) == 3                                     # line, then top + 20%
+
+
+# --- 22 Dec 2026: any "Running" message cancels waiting orders that way -------
+def test_running_reply_to_another_signal_cancels_waiting_orders(tmp_path):
+    t, b = trader(tmp_path, 3590.0, 3590.3)
+    t.on_message(10270, "GOLD SELL 3594 - 3603 SL 3604", NOW, None)
+    t.on_message(10271, "Gold Buy 3560 - 3555 SL 3553", NOW, None)
+    n = len(orders(b))
+    t.on_message(10273, "2nd Gold Sell Running +340pips\n3rd Gold Sell Running +180pips", NOW, 10265)
+    cancelled = [c for c in b.calls if c[0] == "cancel"]
+    assert len(cancelled) == 2                                       # both sell legs, not the buys
+    assert all(g.done for g in t.live[10270].legs)
+    assert not any(g.done for g in t.live[10271].legs)
+    assert len(orders(b)) == n                                       # nothing new placed
+
+
+def test_running_without_direction_cancels_all_waiting(tmp_path):
+    t, b = trader(tmp_path, 3590.0, 3590.3)
+    t.on_message(1, "GOLD SELL 3594 - 3603 SL 3604", NOW, None)
+    t.on_message(2, "Gold Buy 3560 - 3555 SL 3553", NOW, None)
+    t.on_message(3, "Running +100pips", NOW, None)
+    assert len([c for c in b.calls if c[0] == "cancel"]) == 4
+
+
+def test_running_leaves_filled_trades_alone(tmp_path):
+    t, b = trader(tmp_path, 3590.0, 3590.3)
+    t.on_message(1, "GOLD SELL 3594 - 3603 SL 3604", NOW, None)
+    b.fill()
+    t.on_message(2, "Gold Sell Running another +100pips", NOW, 99)
+    assert not [c for c in b.calls if c[0] in ("cancel", "close")]

@@ -19,6 +19,8 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 * one price on its own ("GOLD SELL SLOWLY 3610", 22 Dec 2026): the whole
   £100 goes on that line, stop 10 pts past it until his SL arrives; if he
   then edits it into a zone, orders not yet filled switch to the zone rules
+* any "Running" message from him, whatever it replies to (22 Dec 2026),
+  cancels every order still waiting in that direction: the move has gone
 * his first follow-up (a reply to the signal): "risk hit" / "failed" closes
   everything; anything else moves each filled entry's SL to its own break
   even if that entry is in profit then (if not, his M5 rule stays)
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +44,7 @@ SYMBOL = "XAUUSD"
 RISK_GBP = 100.0
 BACKUP_PTS = 10.0             # broker SL this far past his SL (bot-down backup)
 TOP_LOTS = 0.01               # the small entry at the top of his zone
+_RUNNING = re.compile(r"\bRUNNING\b", re.I)
 PENDING_FOR = timedelta(hours=4)
 FENDI_MAGIC = 771100          # tags the demo's Fendi orders
 
@@ -141,6 +145,8 @@ class FendiTrader:
             return
         self.last_msg_id = msg_id
         try:
+            if _RUNNING.search(text) and parse_signal(text) is None:
+                self._running_cancels(text, when)
             if reply_to is not None and reply_to in self.live:
                 lv = self.live[reply_to]
                 if levels_only(text):                     # "SL 3631 TP1 3645" as a reply
@@ -412,6 +418,20 @@ class FendiTrader:
         self.live[msg_id] = lv
         logger.info(f"fendi: {tag} TP {sig.tp:g}: {' + '.join(bits)}; out on an M5 open+close "
                     f"past {sig.sl:g}, backup SL {backup:g}")
+
+    def _running_cancels(self, text: str, when: datetime) -> None:
+        """22 Dec 2026 (Tommy): "Gold Sell Running +100pips" as a reply to an
+        older signal still means the move has gone, so every order still
+        waiting in that direction (no direction named: every one) is
+        cancelled. Filled trades are left as they are."""
+        u = text.upper()
+        dirs = {d for d in ("BUY", "SELL") if d in u} or {"BUY", "SELL"}
+        for lv in self.live.values():
+            if lv.done or lv.direction not in dirs or datetime.fromisoformat(lv.posted) > when:
+                continue
+            for g in self._legs(lv):
+                if self._pending(g) is not None:
+                    self._cancel(g, f"his \"{text.strip()[:40]}\" message: the move has gone")
 
     def _on_reply(self, lv: Live, text: str) -> None:
         if lv.replied or lv.done:
