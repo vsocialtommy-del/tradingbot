@@ -97,6 +97,7 @@ class Live:
     sl_given: bool = True     # False: SL is the zone's far edge until his arrives
     tp_given: bool = True     # False: TP is 4 pts past the zone until his arrives
     line: bool = False        # 22 Dec 2026: one price only, the whole entry on that line
+    tp_armed: bool = False    # price has been on the zone side of his TP since he posted
 
     @property
     def d(self) -> int:
@@ -469,6 +470,9 @@ class FendiTrader:
             waiting = [g for g in self._legs(lv) if self._pending(g) is not None]
             filled = [(g, p) for g in self._legs(lv) if (p := self._position(g)) is not None]
             if waiting:
+                changed |= self._tp_before_fill(lv)
+                waiting = [g for g in waiting if not g.done]
+            if waiting:
                 if m1 is None:
                     m1 = self.broker.get_ohlc(SYMBOL, "M1", 3)
                 changed |= self._one_visit(lv, m1, bool(filled))
@@ -496,6 +500,27 @@ class FendiTrader:
             changed = True          # keep paper fills in the state file too
         if changed:
             self.save()
+
+    def _tp_before_fill(self, lv: Live) -> bool:
+        """22 Dec 2026: price reached his TP while orders were still waiting:
+        the move has gone without us, so they're cancelled. Only counts once
+        price has been on the zone side of his TP since he posted, and only
+        for his own TP (not the 4-pt stand-in while it's still missing)."""
+        if not lv.tp_given:
+            return False
+        px = self.broker.get_current_price(SYMBOL)
+        here = px["bid"] if lv.d == 1 else px["ask"]          # price his TP fills at
+        if (lv.tp - here) * lv.d > 0:                         # zone side of his TP
+            if not lv.tp_armed:
+                lv.tp_armed = True
+                return True
+            return False
+        if not lv.tp_armed:
+            return False
+        for g in self._legs(lv):
+            if self._pending(g) is not None:
+                self._cancel(g, f"price reached his TP {lv.tp:g} before it filled")
+        return True
 
     def _one_visit(self, lv: Live, m1: Any, top_filled: bool) -> bool:
         """Once price has been in his zone, an M1 candle closing back out of it
