@@ -1,7 +1,15 @@
 """22 Dec 2026 (Tommy): a plain SL is a hard stop on his number; "M5 close"
 (in the signal, or edited in later) is the M5 rule with a 10 pt backup."""
+import pytest
 from bot.fendi.parse import levels_only, parse_signal
 from tests.test_fendi import NOW, _bars, trader
+
+
+@pytest.fixture(autouse=True)
+def _two_entries(monkeypatch):
+    """These tests are for the 0.01 edge + 20% entries (before the 23 Dec ladder)."""
+    monkeypatch.setattr("bot.fendi.trader.LADDER", False)
+
 
 PLAIN = "Gold Sell 3700 - 3708 SL 3710 TP1 3696"
 

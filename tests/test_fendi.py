@@ -1,10 +1,18 @@
 """Fendi mode on CLAUDE DEMO (18 Dec 2026)."""
+import pytest
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
 from bot.fendi.parse import parse_signal, reply_kind
 from bot.fendi.trader import BACKUP_PTS, FendiTrader
+
+
+@pytest.fixture(autouse=True)
+def _two_entries(monkeypatch):
+    """These tests are for the 0.01 edge + 20% entries (before the 23 Dec ladder)."""
+    monkeypatch.setattr("bot.fendi.trader.LADDER", False)
+
 
 NOW = datetime.now(timezone.utc)
 

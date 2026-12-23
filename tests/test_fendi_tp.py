@@ -1,5 +1,13 @@
 """22 Dec 2026: his TP reached before our orders filled cancels them."""
+import pytest
 from tests.test_fendi import NOW, trader
+
+
+@pytest.fixture(autouse=True)
+def _two_entries(monkeypatch):
+    """These tests are for the 0.01 edge + 20% entries (before the 23 Dec ladder)."""
+    monkeypatch.setattr("bot.fendi.trader.LADDER", False)
+
 
 LINE = "GOLD SELL 3594 SL 3604 TP 3590"
 ZONE = "Gold Sell 3700 - 3708 SL 3710 TP1 3696"

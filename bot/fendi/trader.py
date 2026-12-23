@@ -5,8 +5,12 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 
 * his "Risky" / "High risk" signals are traded live too (23 Dec 2026, Tommy),
   same rules at half the risk (£50); before that they were tracked on paper
-* after he posts, two entries: 0.01 lots at the top of his zone (the edge
-  price reaches first) and the rest of the £100 at 20% into it. Limit orders;
+* after he posts (23 Dec 2026, Tommy): 5 layers spread evenly from his zone
+  edge to 20% in, each double the one before (1-2-4-8-16), £100 in all at
+  his SL (e.g. 0.01 / 0.02 / 0.04 / 0.08 / 0.16). A one-price signal stacks
+  them all on his line. Backtest (his last 6 months): +£555 vs +£551 for the
+  old two entries, average loss £41 vs £84. Before 23 Dec: 0.01 at the
+  edge + the rest at 20% in (LADDER = False). Limit orders;
   any entry price has already passed goes in at market (not past his SL)
 * no one-visit rule (23 Dec 2026, Tommy): the 20% order keeps waiting after
   price taps his zone and closes back out (backtest: +£622 vs +£273 with it);
@@ -25,9 +29,10 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 * any "Running" message from him, whatever it replies to (22 Dec 2026),
   cancels every order still waiting in that direction: the move has gone
 * his first follow-up (a reply to the signal): "risk hit" / "failed" closes
-  everything; anything else (his 💵): each filled entry in profit then has
-  25% closed (23 Dec 2026, Tommy: lock some in; a 0.01 can't be split) and
-  its SL moved to its own break even; entries in a loss keep his SL
+  everything; anything else (his 💵): 25% of the filled layers, the ones
+  nearest his zone edge, are closed if in profit (23 Dec 2026, Tommy); every
+  other layer in profit has its SL moved to its own break even; layers in a
+  loss keep his SL
 """
 from __future__ import annotations
 
@@ -51,6 +56,9 @@ BACKUP_PTS = 10.0             # broker SL this far past his SL (bot-down backup)
 TOP_LOTS = 0.01               # the small entry at the top of his zone
 RISKY_FRAC = 0.5              # his risky signals: half the risk (23 Dec 2026)
 REPLY_TAKE = 0.25             # 23 Dec 2026: close 25% of an entry in profit at his first reply
+LADDER = True                 # 23 Dec 2026 (Tommy): 5 layers edge -> 20% in, each double the one before
+LADDER_N = 5                  # layers, evenly spaced; sizes 1-2-4-8-16 x a unit, £risk in all
+LADDER_TAKE = 0.25            # at his first reply: close this share of the filled layers, nearest the edge
 ONE_VISIT = False             # 23 Dec 2026: off (an M1 close back out no longer cancels)
 _RUNNING = re.compile(r"\bRUNNING\b", re.I)
 PENDING_FOR = timedelta(hours=4)
@@ -327,6 +335,10 @@ class FendiTrader:
         per_lot = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.entry, lv.sl)
         if not per_lot or not top_loss:
             return []
+        if LADDER:
+            bits = [self._place_ladder(lv, self._ladder(lv, self._risk(lv.risky), lv.near, lv.entry), here)]
+            lv.touched = (here - lv.near) * d <= 0
+            return bits
         lots = max(0.01, math.floor((self._risk(lv.risky) - TOP_LOTS * top_loss) / per_lot * 100) / 100)
         bits = []
         for name, price, size in (("top", lv.near, TOP_LOTS), ("20", lv.entry, lots)):
@@ -344,6 +356,38 @@ class FendiTrader:
             txt = f"{size:.2f} limit {price:.2f}"
         lv.legs.append(Leg(name, t, price, size))
         return txt
+
+    def _ladder(self, lv: Live, risk: float, start: float, end: float) -> list[tuple[float, float]]:
+        """LADDER_N layers evenly from ``start`` (his edge) to ``end`` (20% in),
+        sizes doubling with depth, £risk in all at his SL: [(price, lots)]."""
+        n = LADDER_N
+        prices = ([round(start, 2)] * n if abs(end - start) < 0.005
+                  else [round(start + (end - start) * k / (n - 1), 2) for k in range(n)])
+        w = [2 ** k for k in range(n)]
+        per = [self.broker.calc_loss_per_lot(SYMBOL, lv.direction, p, lv.sl) or 0.0 for p in prices]
+        denom = sum(wk * pk for wk, pk in zip(w, per))
+        unit = risk / denom if denom > 0 else 0.01
+        target = [wk * unit for wk in w]
+        # every layer gets at least 0.01; then 0.01 steps go to whichever layer
+        # is furthest below its share (deepest first on a tie) while £risk allows
+        cents = [1] * n
+        left = risk - sum(0.01 * pk for pk in per)
+        while True:
+            order = sorted(range(n), key=lambda k: (target[k] - cents[k] / 100, k), reverse=True)
+            k = next((k for k in order if target[k] - cents[k] / 100 > 0.004 and 0.01 * per[k] <= left + 1e-9), None)
+            if k is None:
+                break
+            cents[k] += 1
+            left -= 0.01 * per[k]
+        return [(p, c / 100) for p, c in zip(prices, cents)]
+
+    def _place_ladder(self, lv: Live, layers: list[tuple[float, float]], here: float) -> str:
+        n0 = len(lv.legs)
+        for k, (price, lots) in enumerate(layers):
+            self._place_leg(lv, f"L{n0 + k}", price, lots, here)
+        if not layers:
+            return "nothing placed"
+        return " + ".join(f"{lots:.2f} @ {price:.2f}" for price, lots in layers)
 
     def _waiting_for_levels(self, when: datetime) -> Live | None:
         """The newest live signal still on the zone-edge SL / open TP, from the
@@ -384,6 +428,18 @@ class FendiTrader:
         for g, p in filled:
             self.broker.modify_order(p["ticket"], sl=None if g.be else lv.backup, tp=lv.tp)
         waiting = [g for g in legs if self._pending(g) is not None]
+        if waiting and LADDER and all(g.name.startswith("L") for g in waiting):
+            px = self.broker.get_current_price(SYMBOL)
+            here = px["ask"] if d == 1 else px["bid"]
+            for g in waiting:
+                self.broker.cancel_pending_order(g.ticket)
+                g.done = True
+            start, end = (lv.near, lv.near) if lv.line else (lv.near, lv.entry)
+            layers = self._ladder(lv, self._risk(lv.risky), start, end)
+            taken = len(filled)                   # layers fill edge-first: skip that many
+            self._place_ladder(lv, layers[taken:], here)
+            waiting = []
+            bits.append(f"{max(len(layers) - taken, 0)} waiting layers re-sized")
         if waiting:
             top_loss = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.near, lv.sl) or 0.0
             per_lot = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.entry, lv.sl)
@@ -436,7 +492,10 @@ class FendiTrader:
                       top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given,
                       tp_given=sig.tp1 is not None, line=True, m5_close=sig.m5_close, risky=sig.risky)
             lv.backup = lv.broker_sl()
-            txt = self._place_leg(lv, "line", sig.near, lots, here)
+            if LADDER:   # the layers all stacked on his line
+                txt = self._place_ladder(lv, self._ladder(lv, risk, sig.near, sig.near), here)
+            else:
+                txt = self._place_leg(lv, "line", sig.near, lots, here)
             lv.touched = (here - sig.near) * d <= 0
             self.live[msg_id] = lv
             logger.info(f"fendi: {tag} TP {sig.tp:g}: {txt}; {lv.stop_text()}")
@@ -453,6 +512,12 @@ class FendiTrader:
                   top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given, tp_given=sig.tp1 is not None,
                   m5_close=sig.m5_close, risky=sig.risky)
         backup = lv.backup = lv.broker_sl()
+        if LADDER:
+            txt = self._place_ladder(lv, self._ladder(lv, risk, near, e20), here)
+            lv.touched = (here - near) * d <= 0
+            self.live[msg_id] = lv
+            logger.info(f"fendi: {tag} TP {sig.tp:g}: {txt}; {lv.stop_text()}")
+            return
         bits = []
         for name, price, size in (("top", near, TOP_LOTS), ("20", e20, lots)):
             comment = f"fendi:{msg_id}:{name}"
@@ -493,9 +558,21 @@ class FendiTrader:
                 self._cancel(g, "his first message came before it filled")
         px = self.broker.get_current_price(SYMBOL)
         now = px["bid"] if lv.d == 1 else px["ask"]       # price we'd close at
+        take: set[int] = set()
+        if LADDER and kind != "bad":
+            held = [g for g in self._legs(lv) if g.name.startswith("L") and self._position(g) is not None]
+            held.sort(key=lambda g: abs(g.entry - lv.near))          # nearest his edge first
+            k = int(round(len(held) * LADDER_TAKE))                    # 5 filled -> 1, 3 -> 1, 2 -> 0
+            take = {g.ticket for g in held[:k]}
         for g in self._legs(lv):
             pos = self._position(g)
             if pos is None:
+                continue
+            if g.ticket in take and (now - g.entry) * lv.d > 0:
+                self.broker.close_position(pos["ticket"])
+                g.done = True
+                logger.info(f"fendi: {lv.msg_id} {g.name} closed at his message (one of the 25% nearest the edge), "
+                            f"{g.entry:.2f} -> {now:.2f}")
                 continue
             if kind == "bad":
                 self.broker.close_position(pos["ticket"])
@@ -503,7 +580,7 @@ class FendiTrader:
                 logger.info(f"fendi: {lv.msg_id} {g.name} closed: \"{text[:40]}\"")
             elif (now - g.entry) * lv.d > 0:
                 lots = float(pos.get("volume") or g.lots)
-                part = math.floor(lots * REPLY_TAKE * 100 + 1e-9) / 100
+                part = 0.0 if LADDER else math.floor(lots * REPLY_TAKE * 100 + 1e-9) / 100
                 took = ""
                 if part >= 0.01 and lots - part >= 0.01:
                     self.broker.close_position(pos["ticket"], partial_lots=part)
