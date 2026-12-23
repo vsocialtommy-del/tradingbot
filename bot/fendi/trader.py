@@ -8,8 +8,9 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 * after he posts, two entries: 0.01 lots at the top of his zone (the edge
   price reaches first) and the rest of the £100 at 20% into it. Limit orders;
   any entry price has already passed goes in at market (not past his SL)
-* one visit only: once price has touched his zone and an M1 candle closes back
-  out of it, the 20% order is cancelled; we never wait for it to come back
+* no one-visit rule (23 Dec 2026, Tommy): the 20% order keeps waiting after
+  price taps his zone and closes back out (backtest: +£622 vs +£273 with it);
+  it's still cancelled by his first reply, "Running", his TP hit first, or 4 h
 * his SL (22 Dec 2026, Tommy): a plain SL is a hard stop at the broker on
   his number. Only when he writes "M5 close" (in the signal, or edited in
   later while we're still in) is it the M5 rule: out when an M5 candle opens
@@ -47,6 +48,7 @@ RISK_GBP = 100.0
 BACKUP_PTS = 10.0             # broker SL this far past his SL (bot-down backup)
 TOP_LOTS = 0.01               # the small entry at the top of his zone
 RISKY_FRAC = 0.5              # his risky signals: half the risk (23 Dec 2026)
+ONE_VISIT = False             # 23 Dec 2026: off (an M1 close back out no longer cancels)
 _RUNNING = re.compile(r"\bRUNNING\b", re.I)
 PENDING_FOR = timedelta(hours=4)
 FENDI_MAGIC = 771100          # tags the demo's Fendi orders
@@ -562,6 +564,8 @@ class FendiTrader:
                 lv.touched = True
                 lv.touch_bar = int(m1.index[-1].timestamp())   # the candle forming now
                 return True
+            return False
+        if not ONE_VISIT:
             return False
         if not lv.touch_bar:
             lv.touch_bar = int(m1.index[-1].timestamp())
