@@ -54,3 +54,16 @@ def test_todays_3594_sell_would_stop_at_3604(tmp_path):
     t, b = trader(tmp_path, 3591.5, 3591.8)
     t.on_message(1, "GOLD SELL 3594 SL 3604 TP 3590", NOW, None)
     assert broker_sls(b) == [3604]
+
+
+# --- 23 Dec 2026: his risky signals traded live at half the risk ---------------
+def test_risky_signal_traded_live_at_half_risk(tmp_path):
+    from tests.test_fendi import orders
+    t, b = trader(tmp_path, 3695.0, 3695.3)
+    t.on_message(1, PLAIN + " Risky", NOW, None)
+    t2, b2 = trader(tmp_path / "n", 3695.0, 3695.3)
+    t2.on_message(1, PLAIN, NOW, None)
+    risky, normal = orders(b), orders(b2)
+    assert len(risky) == 2 and t.live[1].risky and not t.paper.has(1)
+    assert risky[0][2] == normal[0][2] == 0.01                   # the top 0.01 stays
+    assert abs(risky[1][2] - normal[1][2] / 2) <= 0.011          # the 20% entry is half size

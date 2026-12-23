@@ -123,9 +123,8 @@ def test_already_in_zone_takes_it_at_market(tmp_path):
     assert b3.calls == []
 
 
-def test_skips_risky_and_old(tmp_path):
+def test_skips_old(tmp_path):
     t, b = trader(tmp_path, 3695.0, 3695.3)
-    t.on_message(1, SELL + " Risky", NOW, None)
     t.on_message(2, SELL, NOW - timedelta(minutes=30), None)
     assert b.calls == []
 
@@ -355,10 +354,10 @@ def _paper_rows(tmp_path):
     return list(csv.DictReader(p.open())) if p.exists() else []
 
 
-def test_risky_signal_goes_on_paper_not_to_mt5(tmp_path):
+def test_paper_book_still_works_for_old_ones(tmp_path):
     t, b = trader(tmp_path, 3660.0, 3660.3)
     b.bars = _ohlc([(3660, 3660, 3660, 3660)] * 3)
-    t.on_message(1, RISKY, NOW, None)
+    t.paper.open(1, parse_signal(RISKY), NOW)
     assert orders(b) == [] and t.paper.has(1)
     leg_top, leg20 = t.paper.trades[1].legs
     assert (leg_top.price, leg_top.lots, leg20.price) == (3657, 0.01, 3655.4)
@@ -367,7 +366,7 @@ def test_risky_signal_goes_on_paper_not_to_mt5(tmp_path):
 def test_paper_risky_both_filled_then_m5_rule_loss_logged(tmp_path):
     t, b = trader(tmp_path, 3660.0, 3660.3)
     b.bars = _ohlc([(3660, 3660, 3660, 3660)] * 3)
-    t.on_message(1, RISKY, NOW, None)
+    t.paper.open(1, parse_signal(RISKY), NOW)
     b.bid, b.ask = 3655.0, 3655.3                                   # dips into the zone
     b.bars = _ohlc([(3660, 3660, 3660, 3660), (3657, 3657, 3654.8, 3655), (3655, 3655, 3655, 3655)], start=1060)
     t.tick(NOW)
@@ -385,7 +384,7 @@ def test_paper_risky_both_filled_then_m5_rule_loss_logged(tmp_path):
 def test_paper_risky_top_only_then_tp(tmp_path):
     t, b = trader(tmp_path, 3660.0, 3660.3)
     b.bars = _ohlc([(3660, 3660, 3660, 3660)] * 3)
-    t.on_message(1, RISKY, NOW, None)
+    t.paper.open(1, parse_signal(RISKY), NOW)
     b.bid, b.ask = 3656.8, 3657.1
     b.bars = _ohlc([(3660, 3660, 3660, 3660), (3658, 3658, 3656.6, 3657.5), (3657.5, 3657.5, 3657.5, 3657.5)], start=1060)
     t.tick(NOW)                                                     # 0.01 filled, closed back out: 20% cancelled
@@ -401,7 +400,7 @@ def test_paper_risky_top_only_then_tp(tmp_path):
 def test_paper_risky_his_risk_hit_message_closes(tmp_path):
     t, b = trader(tmp_path, 3660.0, 3660.3)
     b.bars = _ohlc([(3660, 3660, 3660, 3660)] * 3)
-    t.on_message(1, RISKY, NOW, None)
+    t.paper.open(1, parse_signal(RISKY), NOW)
     b.bid, b.ask = 3655.0, 3655.3
     b.bars = _ohlc([(3660,) * 4, (3657, 3657, 3654.8, 3655), (3655,) * 4], start=1060)
     t.tick(NOW)
@@ -414,7 +413,8 @@ def test_paper_risky_his_risk_hit_message_closes(tmp_path):
 def test_paper_survives_restart(tmp_path):
     t, b = trader(tmp_path, 3660.0, 3660.3)
     b.bars = _ohlc([(3660, 3660, 3660, 3660)] * 3)
-    t.on_message(1, RISKY, NOW, None)
+    t.paper.open(1, parse_signal(RISKY), NOW)
+    t.save()
     t2 = FendiTrader(b, tmp_path / "state.json")
     t2.load()
     assert t2.paper.has(1) and t2.paper.trades[1].legs[1].price == 3655.4
