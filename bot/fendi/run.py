@@ -112,10 +112,20 @@ def _status(mt5, trader, listener_on: bool, started: datetime, risk: float,
                            "equity": round(float(a.get("equity", 0.0)), 2)}
     except Exception:  # noqa: BLE001
         data["account"] = None
+    try:      # open trades + their live P/L on the card (23 Dec 2026: it showed none)
+        positions = mt5.get_open_positions(symbol=SYMBOL) or []
+    except Exception:  # noqa: BLE001
+        positions = []
+    data["open_positions"] = [
+        {"ticket": p.get("ticket"), "direction": "BUY" if p.get("type") == 0 else "SELL",
+         "volume": p.get("volume"), "entry": round(float(p.get("price_open", 0.0)), 2),
+         "sl": round(float(p.get("sl", 0.0) or 0.0), 2) or None,
+         "tp": round(float(p.get("tp", 0.0) or 0.0), 2) or None,
+         "profit": round(float(p.get("profit", 0.0)), 2)}
+        for p in positions]
     if offset is not None:   # the Today line (22 Dec 2026: it showed "–")
         try:
-            floating = sum(float(p.get("profit", 0.0) or 0.0)
-                           for p in mt5.get_open_positions(symbol=SYMBOL))
+            floating = sum(float(p.get("profit", 0.0) or 0.0) for p in positions)
             data["today"] = _today(_closed_rows(mt5, offset), datetime.now(timezone.utc), floating)
         except Exception:  # noqa: BLE001
             pass

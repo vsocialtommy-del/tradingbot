@@ -46,3 +46,17 @@ def test_todays_3594_sell(tmp_path):
     b.bid, b.ask = 3587.5, 3587.8                      # 11:30: down through 3590
     t.tick(NOW)
     assert cancels(b) and t.live[1].done
+
+
+def test_card_shows_open_positions_with_live_pl(tmp_path):
+    from bot.fendi.run import _status
+    from datetime import datetime, timezone
+    t, b = trader(tmp_path, 3697.0, 3697.3)
+    t.on_message(1, ZONE, NOW, None)
+    b.fill()
+    for p in b.positions:
+        p.setdefault("profit", -1.25); p.setdefault("type", 1); p.setdefault("price_open", 3700.0)
+    b.get_account_info = lambda: {"balance": 1000.0, "equity": 998.0, "currency": "GBP"}
+    d = _status(b, t, True, datetime.now(timezone.utc), 100.0)
+    assert d["open_positions"] and d["open_positions"][0]["direction"] == "SELL"
+    assert d["open_positions"][0]["profit"] == -1.25
