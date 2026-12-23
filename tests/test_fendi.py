@@ -74,6 +74,9 @@ class FakeBroker:
         self.calls.append(("modify", ticket, sl))
 
     def close_position(self, ticket, partial_lots=None):
+        if partial_lots:
+            self.calls.append(("part", ticket, partial_lots))
+            return
         self.calls.append(("close", ticket))
         self.positions = [p for p in self.positions if p["ticket"] != ticket]
 
