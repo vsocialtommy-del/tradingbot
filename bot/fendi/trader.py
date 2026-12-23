@@ -41,6 +41,7 @@ from typing import Any, Protocol
 from loguru import logger
 
 from bot.fendi.paper import PaperBook
+from bot.fendi.scorecard import Scorecard
 from bot.fendi.parse import M5_CLOSE, Signal, levels_only, parse_levels, parse_signal, reply_kind
 
 SYMBOL = "XAUUSD"
@@ -136,6 +137,7 @@ class FendiTrader:
     last_msg_id: int = 0
     seen: set[int] = field(default_factory=set)   # messages already read as a signal
     paper: PaperBook | None = None                # his risky signals, traded on paper (21 Dec 2026)
+    card: Scorecard | None = None                 # 23 Dec 2026: what he claims vs what happened
 
     def _risk(self, risky: bool) -> float:
         return self.risk * (RISKY_FRAC if risky else 1.0)
@@ -143,6 +145,8 @@ class FendiTrader:
     def __post_init__(self) -> None:
         if self.paper is None and self.state_file is not None:
             self.paper = PaperBook(self.broker, Path(self.state_file).parent, self.risk)
+        if self.card is None and self.state_file is not None:
+            self.card = Scorecard(Path(self.state_file).parent)
 
     # ---- state -----------------------------------------------------------
     def load(self) -> None:
@@ -164,6 +168,14 @@ class FendiTrader:
         paper = self.paper.to_state() if self.paper is not None else {}
         tmp.write_text(json.dumps({"last_msg_id": self.last_msg_id, "live": live, "paper": paper}, indent=1))
         tmp.replace(self.state_file)
+        if self.card is not None:
+            try:
+                for k, v in self.live.items():
+                    if not v.done:
+                        self.card.signal(k, v)
+                self.card.save()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"fendi: scorecard save failed ({exc})")
 
     # ---- messages --------------------------------------------------------
     def on_message(self, msg_id: int, text: str, when: datetime, reply_to: int | None) -> None:
@@ -172,6 +184,11 @@ class FendiTrader:
             return
         self.last_msg_id = msg_id
         try:
+            if self.card is not None and parse_signal(text) is None:
+                try:
+                    self.card.message(msg_id, text, when, reply_to)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(f"fendi: scorecard note failed ({exc})")
             if _RUNNING.search(text) and parse_signal(text) is None:
                 self._running_cancels(text, when)
             if reply_to is not None and reply_to in self.live:

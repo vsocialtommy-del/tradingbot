@@ -51,6 +51,45 @@ def _closed_rows(mt5, offset: timedelta) -> list[dict]:
                                server_offset=offset, known=known)
 
 
+def _scorecard_update(mt5, trader, offset: timedelta) -> None:
+    """Every 5 minutes: our £ per signal, what's open / waiting, and what
+    price did from his levels (23 Dec 2026)."""
+    from bot.fendi.trader import FENDI_MAGIC
+    card = trader.card
+    if card is None or not card.rows:
+        return
+    now = datetime.now(timezone.utc)
+    oldest = min(datetime.fromisoformat(r["posted"]) for r in card.rows.values())
+    deals = mt5.get_deals(max(oldest, now - timedelta(days=14)) + offset - timedelta(hours=1),
+                          now + timedelta(days=1))
+    pos_sig: dict[int, int] = {}
+    for d in deals:
+        c = d.get("comment") or ""
+        if d.get("magic") == FENDI_MAGIC and c.startswith("fendi:") and d.get("position_id"):
+            pos_sig[int(d["position_id"])] = int(c.split(":")[1])
+    pl: dict[int, float] = {}
+    for d in deals:
+        k = pos_sig.get(int(d.get("position_id") or 0))
+        if k is not None:
+            pl[k] = pl.get(k, 0.0) + float(d.get("profit", 0) or 0) + float(d.get("commission", 0) or 0) \
+                + float(d.get("swap", 0) or 0)
+    def ids(items) -> set[int]:
+        out = set()
+        for p in items or []:
+            c = p.get("comment") or ""
+            if c.startswith("fendi:"):
+                out.add(int(c.split(":")[1]))
+        return out
+    open_ids = ids(mt5.get_open_positions(symbol=SYMBOL))
+    waiting_ids = ids(mt5.get_pending_orders(SYMBOL))
+    # closed positions only: drop open ones' running deals from the £
+    pl = {k: v for k, v in pl.items() if k not in open_ids}
+    card.our_results(pl, open_ids, waiting_ids)
+    mins = int(min((now - oldest).total_seconds() / 60 + 30, 14 * 1440))
+    card.market(mt5.get_ohlc(SYMBOL, "M1", max(mins, 60)), offset, now)
+    card.save()
+
+
 def _dashboard():
     """The dashboard's status writer for the M5 slot, or None if Supabase
     isn't set up (trading carries on either way)."""
@@ -156,6 +195,7 @@ def run() -> None:
     started = datetime.now(timezone.utc)
     last_status = 0.0
     last_sync = 0.0
+    last_card = 0.0
     offset: timedelta | None = None
     events: queue.Queue = queue.Queue()
     listener: Listener | None = None
@@ -214,13 +254,22 @@ def run() -> None:
                                      account=login if isinstance(login, int) else None)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"fendi: calendar sync failed ({exc}); trading not affected")
+        if now - last_card >= 300:
+            last_card = now
+            try:
+                offset = offset or _broker_offset(mt5)
+                if offset is not None:
+                    _scorecard_update(mt5, trader, offset)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"fendi: scorecard update failed ({exc}); trading not affected")
         if now - last_beat >= 600:
             last_beat = now
             open_ = sum(1 for v in trader.live.values() if not v.done)
             logger.info(f"fendi heartbeat: telegram {'on' if listener and listener.is_alive() else 'OFF'}, "
                         f"{open_} signal(s) live, last message {trader.last_msg_id}"
                         + (f", paper risky: {trader.paper.totals()[0]} done £{trader.paper.totals()[1]:+.0f}"
-                           if trader.paper is not None else ""))
+                           if trader.paper is not None else "")
+                        + (f", scorecard: {trader.card.summary()}" if trader.card is not None else ""))
         time.sleep(1)
     try:
         mt5.disconnect()
