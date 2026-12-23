@@ -60,3 +60,28 @@ def test_card_shows_open_positions_with_live_pl(tmp_path):
     d = _status(b, t, True, datetime.now(timezone.utc), 100.0)
     assert d["open_positions"] and d["open_positions"][0]["direction"] == "SELL"
     assert d["open_positions"][0]["profit"] == -1.25
+
+
+# --- 23 Dec 2026: 25% off at his first reply (💵), entries in profit only -------
+def test_first_reply_closes_a_quarter_of_entries_in_profit(tmp_path):
+    t, b = trader(tmp_path, 3695.0, 3695.3)
+    t.on_message(1, "Gold Sell 3700 - 3708 SL 3710 TP1 3690", NOW, None)
+    b.fill()                                                  # 0.01 at 3700 + the rest at 3701.6
+    for p in b.positions:
+        p["volume"] = 0.01 if p["comment"].endswith(":top") else 0.16
+    b.bid, b.ask = 3697.0, 3697.3                             # both in profit
+    t.on_message(2, "💵💵", NOW, 1)
+    parts = [c for c in b.calls if c[0] == "part"]
+    assert parts == [("part", 102, 0.04)]                      # 25% of 0.16; the 0.01 can't split
+    assert ("modify", 101, 3700) in b.calls and all(g.be for g in t.live[1].legs)
+
+
+def test_first_reply_leaves_losing_entries_alone(tmp_path):
+    t, b = trader(tmp_path, 3700.5, 3700.8)
+    t.on_message(1, "Gold Sell 3700 - 3708 SL 3710 TP1 3690", NOW, None)
+    b.fill()
+    for p in b.positions:
+        p["volume"] = 0.16
+    b.bid, b.ask = 3709.0, 3709.3                             # in a loss
+    t.on_message(2, "💵", NOW, 1)
+    assert not [c for c in b.calls if c[0] in ("part", "close")]

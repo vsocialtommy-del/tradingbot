@@ -25,8 +25,9 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 * any "Running" message from him, whatever it replies to (22 Dec 2026),
   cancels every order still waiting in that direction: the move has gone
 * his first follow-up (a reply to the signal): "risk hit" / "failed" closes
-  everything; anything else moves each filled entry's SL to its own break
-  even if that entry is in profit then (if not, his M5 rule stays)
+  everything; anything else (his 💵): each filled entry in profit then has
+  25% closed (23 Dec 2026, Tommy: lock some in; a 0.01 can't be split) and
+  its SL moved to its own break even; entries in a loss keep his SL
 """
 from __future__ import annotations
 
@@ -49,6 +50,7 @@ RISK_GBP = 100.0
 BACKUP_PTS = 10.0             # broker SL this far past his SL (bot-down backup)
 TOP_LOTS = 0.01               # the small entry at the top of his zone
 RISKY_FRAC = 0.5              # his risky signals: half the risk (23 Dec 2026)
+REPLY_TAKE = 0.25             # 23 Dec 2026: close 25% of an entry in profit at his first reply
 ONE_VISIT = False             # 23 Dec 2026: off (an M1 close back out no longer cancels)
 _RUNNING = re.compile(r"\bRUNNING\b", re.I)
 PENDING_FOR = timedelta(hours=4)
@@ -500,11 +502,17 @@ class FendiTrader:
                 g.done = True
                 logger.info(f"fendi: {lv.msg_id} {g.name} closed: \"{text[:40]}\"")
             elif (now - g.entry) * lv.d > 0:
+                lots = float(pos.get("volume") or g.lots)
+                part = math.floor(lots * REPLY_TAKE * 100 + 1e-9) / 100
+                took = ""
+                if part >= 0.01 and lots - part >= 0.01:
+                    self.broker.close_position(pos["ticket"], partial_lots=part)
+                    took = f"{part:.2f} of {lots:.2f} closed at {now:.2f}, "
                 self.broker.modify_order(pos["ticket"], sl=g.entry)
                 g.be = True
-                logger.info(f"fendi: {lv.msg_id} {g.name} SL to break even {g.entry:.2f}")
+                logger.info(f"fendi: {lv.msg_id} {g.name} {took}SL to break even {g.entry:.2f}")
             else:
-                logger.info(f"fendi: {lv.msg_id} {g.name} in a loss at his message; M5 rule stays")
+                logger.info(f"fendi: {lv.msg_id} {g.name} in a loss at his message; his SL stays")
 
     # ---- housekeeping (every few seconds) ---------------------------------
     def tick(self, now: datetime) -> None:
