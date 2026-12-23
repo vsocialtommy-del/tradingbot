@@ -3,7 +3,8 @@
 Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 88 signals traded, 52% in profit, +£449, max drawdown -£224. Rules:
 
-* only non-risky signals ("Risky" / "High risk" ones are skipped)
+* his "Risky" / "High risk" signals are traded live too (23 Dec 2026, Tommy),
+  same rules at half the risk (£50); before that they were tracked on paper
 * after he posts, two entries: 0.01 lots at the top of his zone (the edge
   price reaches first) and the rest of the £100 at 20% into it. Limit orders;
   any entry price has already passed goes in at market (not past his SL)
@@ -45,6 +46,7 @@ SYMBOL = "XAUUSD"
 RISK_GBP = 100.0
 BACKUP_PTS = 10.0             # broker SL this far past his SL (bot-down backup)
 TOP_LOTS = 0.01               # the small entry at the top of his zone
+RISKY_FRAC = 0.5              # his risky signals: half the risk (23 Dec 2026)
 _RUNNING = re.compile(r"\bRUNNING\b", re.I)
 PENDING_FOR = timedelta(hours=4)
 FENDI_MAGIC = 771100          # tags the demo's Fendi orders
@@ -104,6 +106,7 @@ class Live:
     line: bool = False        # 22 Dec 2026: one price only, the whole entry on that line
     tp_armed: bool = False    # price has been on the zone side of his TP since he posted
     m5_close: bool = False    # 22 Dec 2026: he wrote "M5 close" (else his SL is a hard stop)
+    risky: bool = False       # 23 Dec 2026: his risky signal, traded at half the risk
 
     @property
     def hard(self) -> bool:
@@ -131,6 +134,9 @@ class FendiTrader:
     last_msg_id: int = 0
     seen: set[int] = field(default_factory=set)   # messages already read as a signal
     paper: PaperBook | None = None                # his risky signals, traded on paper (21 Dec 2026)
+
+    def _risk(self, risky: bool) -> float:
+        return self.risk * (RISKY_FRAC if risky else 1.0)
 
     def __post_init__(self) -> None:
         if self.paper is None and self.state_file is not None:
@@ -300,7 +306,7 @@ class FendiTrader:
         per_lot = self.broker.calc_loss_per_lot(SYMBOL, lv.direction, lv.entry, lv.sl)
         if not per_lot or not top_loss:
             return []
-        lots = max(0.01, math.floor((self.risk - TOP_LOTS * top_loss) / per_lot * 100) / 100)
+        lots = max(0.01, math.floor((self._risk(lv.risky) - TOP_LOTS * top_loss) / per_lot * 100) / 100)
         bits = []
         for name, price, size in (("top", lv.near, TOP_LOTS), ("20", lv.entry, lots)):
             bits.append(self._place_leg(lv, name, price, size, here))
@@ -368,9 +374,9 @@ class FendiTrader:
                 elif not per_lot:
                     size = g.lots
                 elif g.name == "line":                # the whole £risk on his line
-                    size = max(0.01, math.floor(self.risk / per_lot * 100) / 100)
+                    size = max(0.01, math.floor(self._risk(lv.risky) / per_lot * 100) / 100)
                 else:
-                    size = max(0.01, math.floor((self.risk - TOP_LOTS * top_loss) / per_lot * 100) / 100)
+                    size = max(0.01, math.floor((self._risk(lv.risky) - TOP_LOTS * top_loss) / per_lot * 100) / 100)
                 self.broker.cancel_pending_order(g.ticket)
                 comment = f"fendi:{lv.msg_id}:{g.name}"
                 if (here - g.entry) * d <= 0:
@@ -390,11 +396,9 @@ class FendiTrader:
         if datetime.now(timezone.utc) - when > timedelta(minutes=10):
             logger.info(f"fendi: skipped old signal {tag} (posted {when:%H:%M} UTC)")
             return
+        risk = self._risk(sig.risky)
         if sig.risky:
-            logger.info(f"fendi: skipped risky signal {tag} (not traded; tracked on paper)")
-            if self.paper is not None:
-                self.paper.open(msg_id, sig, when)
-            return
+            tag = f"RISKY (£{risk:g}) {tag}"
         d = 1 if sig.direction == "BUY" else -1
         px = self.broker.get_current_price(SYMBOL)
         here = px["ask"] if d == 1 else px["bid"]        # price we'd get now
@@ -406,10 +410,10 @@ class FendiTrader:
             if not per_lot:
                 logger.warning(f"fendi: skipped {tag}: can't price the SL")
                 return
-            lots = max(0.01, math.floor(self.risk / per_lot * 100) / 100)
+            lots = max(0.01, math.floor(risk / per_lot * 100) / 100)
             lv = Live(msg_id, sig.direction, sig.near, sig.near, sig.sl, sig.tp, when.isoformat(),
                       top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given,
-                      tp_given=sig.tp1 is not None, line=True, m5_close=sig.m5_close)
+                      tp_given=sig.tp1 is not None, line=True, m5_close=sig.m5_close, risky=sig.risky)
             lv.backup = lv.broker_sl()
             txt = self._place_leg(lv, "line", sig.near, lots, here)
             lv.touched = (here - sig.near) * d <= 0
@@ -422,11 +426,11 @@ class FendiTrader:
         if not per_lot or not top_loss:
             logger.warning(f"fendi: skipped {tag}: can't price the SL")
             return
-        rest = self.risk - TOP_LOTS * top_loss
+        rest = risk - TOP_LOTS * top_loss
         lots = max(0.01, math.floor(rest / per_lot * 100) / 100)
         lv = Live(msg_id, sig.direction, near, e20, sig.sl, sig.tp, when.isoformat(),
                   top=sig.top, bottom=sig.bottom, sl_given=sig.sl_given, tp_given=sig.tp1 is not None,
-                  m5_close=sig.m5_close)
+                  m5_close=sig.m5_close, risky=sig.risky)
         backup = lv.backup = lv.broker_sl()
         bits = []
         for name, price, size in (("top", near, TOP_LOTS), ("20", e20, lots)):
