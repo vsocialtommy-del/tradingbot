@@ -129,7 +129,7 @@ def test_skips_old(tmp_path):
     assert b.calls == []
 
 
-def test_one_visit_only_cancels_20pct_when_price_leaves_zone(tmp_path):
+def test_20pct_keeps_waiting_when_price_taps_and_leaves_zone(tmp_path):
     t, b = trader(tmp_path, 3695.0, 3695.3)
     t.on_message(1, SELL, NOW, None)
     b.bars = _bars([(3699, 3699.5), (3699.5, 3700.2)], step=60)
@@ -140,7 +140,7 @@ def test_one_visit_only_cancels_20pct_when_price_leaves_zone(tmp_path):
     b.bars = _bars([(3699.5, 3700.2), (3700.2, 3699.1), (3699.1, 3699)], step=60)
     b.bid, b.ask = 3699.0, 3699.3                                 # closed back out
     t.tick(NOW)
-    assert ("cancel", 102) in b.calls                             # the 20% order
+    assert ("cancel", 102) not in b.calls                         # 23 Dec 2026: the 20% order waits
 
 
 def test_stays_if_price_still_in_zone(tmp_path):
