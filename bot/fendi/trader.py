@@ -170,6 +170,10 @@ class FendiTrader:
         for k, v in raw.get("live", {}).items():
             legs = [Leg(**g) for g in v.pop("legs", [])]
             self.live[int(k)] = Live(**v, legs=legs)
+        if self.card is not None:                 # signals already open go on the scorecard too
+            for k, v in self.live.items():
+                if k not in self.card.rows:
+                    self.card.signal(k, v)
 
     def save(self) -> None:
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -180,8 +184,8 @@ class FendiTrader:
         tmp.replace(self.state_file)
         if self.card is not None:
             try:
-                for k, v in self.live.items():
-                    if not v.done:
+                for k, v in self.live.items():        # finished ones too (23 Dec 2026)
+                    if not v.done or k not in self.card.rows:
                         self.card.signal(k, v)
                 self.card.save()
             except Exception as exc:  # noqa: BLE001

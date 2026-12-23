@@ -58,3 +58,23 @@ def test_csv_written_and_survives_restart(tmp_path):
     assert c2.rows[1]["msgs"][0]["kind"] == "claim"
     t.card.our_results({1: -12.5}, set(), set())
     assert t.card.rows[1]["our_pl"] == -12.5 and t.card.rows[1]["our_status"] == "closed"
+
+
+def test_signal_open_before_a_restart_still_gets_on_the_scorecard(tmp_path):
+    import json
+    from bot.fendi.trader import FendiTrader
+    t, b = trader(tmp_path, 3600.0, 3600.3)
+    t.on_message(1, ZONE, NOW, None)
+    (tmp_path / "scorecard.json").unlink()                 # as if the scorecard came in later
+    t2 = FendiTrader(b, tmp_path / "state.json")
+    t2.load()
+    assert 1 in t2.card.rows
+
+
+def test_finished_signal_still_recorded(tmp_path):
+    t, b = trader(tmp_path, 3600.0, 3600.3)
+    t.on_message(1, ZONE, NOW, None)
+    t.card.rows.clear()
+    t.live[1].done = True
+    t.save()
+    assert 1 in t.card.rows
