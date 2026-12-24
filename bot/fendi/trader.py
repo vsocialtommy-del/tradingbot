@@ -29,10 +29,13 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 * any "Running" message from him, whatever it replies to (22 Dec 2026),
   cancels every order still waiting in that direction: the move has gone
 * his first follow-up (a reply to the signal): "risk hit" / "failed" closes
-  everything; anything else (his 💵): 25% of the filled layers, the ones
-  nearest his zone edge, are closed if in profit (23 Dec 2026, Tommy); every
-  other layer in profit has its SL moved to its own break even; layers in a
-  loss keep his SL
+  everything; anything else (his 💵): the 2 filled layers nearest his zone
+  edge are closed if in profit (1 if only 2 filled, so one is always left)
+  (24 Dec 2026, Tommy); every layer left then shares ONE stop at the entry
+  of the nearest layer left, so if price comes back that one closes at
+  break even and the deeper ones close in profit. If price is not past that
+  entry yet, each layer in profit gets its own break even instead; layers
+  in a loss keep his SL
 """
 from __future__ import annotations
 
@@ -58,7 +61,8 @@ RISKY_FRAC = 0.5              # his risky signals: half the risk (23 Dec 2026)
 REPLY_TAKE = 0.25             # 23 Dec 2026: close 25% of an entry in profit at his first reply
 LADDER = True                 # 23 Dec 2026 (Tommy): 5 layers edge -> 20% in, each double the one before
 LADDER_N = 5                  # layers, evenly spaced; sizes 1-2-4-8-16 x a unit, £risk in all
-LADDER_TAKE = 0.25            # at his first reply: close this share of the filled layers, nearest the edge
+LADDER_CLOSE_N = 2            # 24 Dec 2026 (Tommy): at his first reply close the 2 filled layers nearest the edge (always leave 1)
+SHARED_BE = True              # 24 Dec 2026 (Tommy): the layers left share one SL at the nearest one's entry
 ONE_VISIT = False             # 23 Dec 2026: off (an M1 close back out no longer cancels)
 _RUNNING = re.compile(r"\bRUNNING\b", re.I)
 PENDING_FOR = timedelta(hours=4)
@@ -563,11 +567,15 @@ class FendiTrader:
         px = self.broker.get_current_price(SYMBOL)
         now = px["bid"] if lv.d == 1 else px["ask"]       # price we'd close at
         take: set[int] = set()
+        shared: float | None = None
         if LADDER and kind != "bad":
             held = [g for g in self._legs(lv) if g.name.startswith("L") and self._position(g) is not None]
             held.sort(key=lambda g: abs(g.entry - lv.near))          # nearest his edge first
-            k = int(round(len(held) * LADDER_TAKE))                    # 5 filled -> 1, 3 -> 1, 2 -> 0
+            k = max(min(LADDER_CLOSE_N, len(held) - 1), 0)            # 5 filled -> 2, 2 -> 1, 1 -> 0
             take = {g.ticket for g in held[:k]}
+            rest = held[k:]
+            if SHARED_BE and rest and (now - rest[0].entry) * lv.d > 0:
+                shared = rest[0].entry                                  # price is past the nearest one left
         for g in self._legs(lv):
             pos = self._position(g)
             if pos is None:
@@ -575,13 +583,18 @@ class FendiTrader:
             if g.ticket in take and (now - g.entry) * lv.d > 0:
                 self.broker.close_position(pos["ticket"])
                 g.done = True
-                logger.info(f"fendi: {lv.msg_id} {g.name} closed at his message (one of the 25% nearest the edge), "
+                logger.info(f"fendi: {lv.msg_id} {g.name} closed at his message (one of the {len(take)} nearest the edge), "
                             f"{g.entry:.2f} -> {now:.2f}")
                 continue
             if kind == "bad":
                 self.broker.close_position(pos["ticket"])
                 g.done = True
                 logger.info(f"fendi: {lv.msg_id} {g.name} closed: \"{text[:40]}\"")
+            elif shared is not None and g.ticket not in take and (now - g.entry) * lv.d > 0:
+                self.broker.modify_order(pos["ticket"], sl=shared)
+                g.be = True
+                logger.info(f"fendi: {lv.msg_id} {g.name} SL to the shared break even {shared:.2f} "
+                            f"(entry {g.entry:.2f}, {(g.entry - shared) * lv.d:+.2f} pts locked)")
             elif (now - g.entry) * lv.d > 0:
                 lots = float(pos.get("volume") or g.lots)
                 part = 0.0 if LADDER else math.floor(lots * REPLY_TAKE * 100 + 1e-9) / 100
