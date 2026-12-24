@@ -101,6 +101,16 @@ def parse_signal(text: str) -> Signal | None:
 _UPDATE_WORDS = re.compile(r"RUNNING|PIPS|PROFIT|💵|HIT|RISK|FAIL|APOLOG|CLOSE")
 
 
+_BARE = re.compile(r"^\s*(\d{4}(?:\.\d+)?)\s*$")
+
+
+def parse_bare_price(text: str) -> float | None:
+    """24 Dec 2026 (Tommy): a message that is only a price ("3657"). He
+    sometimes posts the number first and adds "Gold Sell" a few seconds later."""
+    m = _BARE.match(text or "")
+    return float(m.group(1)) if m else None
+
+
 def levels_only(text: str) -> bool:
     """A message that just gives his SL / TP ("SL 3631 TP1 3645"), not a
     running / risk-hit update."""

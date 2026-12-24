@@ -26,6 +26,12 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
 * one price on its own ("GOLD SELL SLOWLY 3610", 22 Dec 2026): the whole
   £100 goes on that line, stop 10 pts past it until his SL arrives; if he
   then edits it into a zone, orders not yet filled switch to the zone rules
+* a price on its own ("3657", 24 Dec 2026, Tommy): he sometimes posts the
+  number first and adds "Gold Sell" seconds later. Taken straight away as a
+  one-price signal, the direction from where price is (above price = sell,
+  below = buy), only within BARE_MAX_PTS of price. If his edit then says the
+  other direction, everything from the guess is closed / cancelled and his
+  edit is traded instead
 * any "Running" message from him, whatever it replies to (22 Dec 2026),
   cancels every order still waiting in that direction: the move has gone
 * his first follow-up (a reply to the signal): "risk hit" / "failed" closes
@@ -51,7 +57,7 @@ from loguru import logger
 
 from bot.fendi.paper import PaperBook
 from bot.fendi.scorecard import Scorecard
-from bot.fendi.parse import M5_CLOSE, Signal, levels_only, parse_levels, parse_signal, reply_kind
+from bot.fendi.parse import M5_CLOSE, Signal, levels_only, parse_bare_price, parse_levels, parse_signal, reply_kind
 
 SYMBOL = "XAUUSD"
 RISK_GBP = 100.0
@@ -61,6 +67,7 @@ RISKY_FRAC = 0.5              # his risky signals: half the risk (23 Dec 2026)
 REPLY_TAKE = 0.25             # 23 Dec 2026: close 25% of an entry in profit at his first reply
 LADDER = True                 # 23 Dec 2026 (Tommy): 5 layers edge -> 20% in, each double the one before
 LADDER_N = 5                  # layers, evenly spaced; sizes 1-2-4-8-16 x a unit, £risk in all
+BARE_MAX_PTS = 20.0           # 24 Dec 2026 (Tommy): a bare price is only a signal this close to price
 LADDER_CLOSE_N = 2            # 24 Dec 2026 (Tommy): at his first reply close the 2 filled layers nearest the edge (always leave 1)
 SHARED_BE = True              # 24 Dec 2026 (Tommy): the layers left share one SL at the nearest one's entry
 ONE_VISIT = False             # 23 Dec 2026: off (an M1 close back out no longer cancels)
@@ -124,6 +131,7 @@ class Live:
     tp_armed: bool = False    # price has been on the zone side of his TP since he posted
     m5_close: bool = False    # 22 Dec 2026: he wrote "M5 close" (else his SL is a hard stop)
     risky: bool = False       # 23 Dec 2026: his risky signal, traded at half the risk
+    guessed: bool = False     # 24 Dec 2026: a bare price, direction worked out from where price was
 
     @property
     def hard(self) -> bool:
@@ -235,6 +243,11 @@ class FendiTrader:
                     self._on_signal(msg_id, sig, when)
                 elif levels_only(text) and (lv := self._waiting_for_levels(when)) is not None:
                     self._update_levels(lv, *parse_levels(text), "his next message", _m5(text))
+                elif (bare := parse_bare_price(text)) is not None and (bsig := self._bare_signal(bare)) is not None:
+                    self.seen.add(msg_id)
+                    self._on_signal(msg_id, bsig, when)
+                    if msg_id in self.live:
+                        self.live[msg_id].guessed = True
                 else:
                     logger.info(f"fendi: message {msg_id} not a signal: {text[:70]!r}")
             elif self.paper is not None and self.paper.has(reply_to):   # a paper (risky) one
@@ -256,6 +269,9 @@ class FendiTrader:
                 if sig is not None:
                     sl, tp = (sig.sl if sig.sl_given else None), sig.tp1
                 self.paper.levels(msg_id, sl, tp)
+            elif msg_id in self.live and self.live[msg_id].guessed and (sig := parse_signal(text)) is not None \
+                    and sig.direction != self.live[msg_id].direction:
+                self._wrong_guess(self.live[msg_id], sig, when)
             elif msg_id in self.live and self.live[msg_id].line and (sig := parse_signal(text)) is not None \
                     and not sig.line and sig.direction == self.live[msg_id].direction:
                 self._line_to_zone(self.live[msg_id], sig, "his edit")
@@ -276,6 +292,31 @@ class FendiTrader:
                 self._update_levels(self.live[reply_to], *parse_levels(text), "his edited reply", _m5(text))
         finally:
             self.save()
+
+    def _bare_signal(self, price: float) -> Signal | None:
+        """A bare price as his one-price signal: above price = sell, below = buy."""
+        px = self.broker.get_current_price(SYMBOL)
+        mid = (float(px["bid"]) + float(px["ask"])) / 2
+        gap = price - mid
+        if abs(gap) > BARE_MAX_PTS or abs(gap) < 0.01:
+            logger.info(f"fendi: bare price {price:g} is {gap:+.2f} from price {mid:.2f}: not taken")
+            return None
+        direction = "SELL" if gap > 0 else "BUY"
+        logger.info(f"fendi: bare price {price:g}, price {mid:.2f}: read as Gold {direction} {price:g}")
+        return parse_signal(f"Gold {direction} {price:g}")
+
+    def _wrong_guess(self, lv: Live, sig: Signal, when: datetime) -> None:
+        """His edit says the other direction: undo the guess, trade his edit."""
+        for g in self._legs(lv):
+            if self._pending(g) is not None:
+                self._cancel(g, "his edit says the other direction")
+            elif (pos := self._position(g)) is not None:
+                self.broker.close_position(pos["ticket"])
+                g.done = True
+                logger.info(f"fendi: {lv.msg_id} {g.name} closed: his edit says {sig.direction}")
+        lv.done = True
+        del self.live[lv.msg_id]
+        self._on_signal(lv.msg_id, sig, when)
 
     def _paper_same_zone(self, sig: Signal) -> int | None:
         if self.paper is None:
