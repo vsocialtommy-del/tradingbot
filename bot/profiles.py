@@ -264,7 +264,7 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
             # 19 Nov 2026: Claude's plan. £50 a trade (fixed), plan risk rules,
             # M5 zones with the M5 bot's settings.
             from bot.main import plan_risk
-            from bot.plan import PlanConfig
+            from bot.plan import PlanConfig, m15_settings
             pc = PlanConfig(
                 # 16 Dec 2026 (Tommy): its M5 zones must be at least 6 pts tall
                 # (was 2). 12-month backtest, FTMO prices, £50: M5 zones 57
@@ -301,6 +301,15 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
             # M5 zones 231 trades +£788 vs 466 trades +£764; M1 zones unchanged.
             # 26 Nov 2026: trade photo journal, every trade since it went on
             # FTMO (24 Nov 2026 ~21:50 UK).
+            # 26 Dec 2026 (Tommy): M15 zones too, M5 trade rules with the
+            # point sizes x1.78, plus flip zones (based inside, then failed),
+            # own slot. 12-month replay, £100, FTMO candles, M15 alone: 74
+            # trades +£1,016 (flips 57, +£787); with M5 + second touch:
+            # +£4,181 vs +£3,165, worst drawdown -£818 vs -£481, worst day
+            # -£212. (M15 BOS TP +£16; M15 second touch -£35 on 4 trades;
+            # M5 flips +£28 for +£430 of drawdown; straight-through flips
+            # lost.)
+            pc = m15_settings(pc)
             cfg = replace(cfg, plan=pc, risk=plan_risk(fixed, pc), h1_trend_ema_period=50,
                           min_reward_frac=0.3,
                           # 8 Dec 2026 (Tommy): M1 zones too. FTMO history 25 Nov -

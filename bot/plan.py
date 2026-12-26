@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -68,6 +68,21 @@ class PlanConfig:
         runner_keep_frac=0.25, runner_trail_points=4.0, m5_close_exit=False,
     ))
     """M5 trades: 75% at TP1, 25% trails 4 pts (as the M5 bot)."""
+    m15_zones: bool = False
+    """26 Dec 2026 (Tommy): also trade M15 W / M zones, with the M5 zones'
+    trade rules (SL 40% past, 2R TP, runner, H1 trend, minimum checks) and
+    their own slot (one M5 and one M15 trade can be open at once). The
+    point sizes (zone min / max, buffers, minimum stop, runner trail) are
+    the M5 ones times ``m15_scale``. Profiles set ``m15_pipeline`` /
+    ``m15_entries`` with :func:`m15_settings`."""
+    m15_scale: float = 1.78
+    """M15 candle range / M5 candle range on gold (30-day medians 1.73-1.81
+    over the last 12 months)."""
+    m15_ohlc_count: int = 35_000
+    """M15 candles scanned for M15 zones (about the same 17 months as M5)."""
+    m15_fallback_count: int = 2000
+    m15_pipeline: StrategyPipelineConfig = field(default_factory=StrategyPipelineConfig)
+    m15_entries: XautismEntryConfig = field(default_factory=XautismEntryConfig)
     m5_risk_mult: float = 1.0
     """M5 trades risk this many times the bot's £ per trade (17 Dec 2026,
     Tommy: 2.0 = M5 £100 while M1 stays £50). The drawdown breaker still
@@ -186,3 +201,19 @@ class DrawdownBreaker:
         if not self._state:
             return None
         return float(self._state.get("peak")) if "peak" in self._state else None
+
+
+def m15_settings(pc: PlanConfig, *, flips: bool = True) -> PlanConfig:
+    """``pc`` with M15 zones on: the M5 pipeline / entries with every point
+    size times ``pc.m15_scale``, plus flip zones (26 Dec 2026). The second
+    touch stays M5 only (M15: 4 trades in 12 months, -£35)."""
+    k = pc.m15_scale
+    p5, e5 = pc.m5_pipeline, pc.m5_entries
+    pipe = replace(p5, zone_min_size_points=p5.zone_min_size_points * k,
+                   zone_max_size_points=p5.zone_max_size_points * k,
+                   sl_buffer_points=p5.sl_buffer_points * k,
+                   fendi_tp_cycles=1, flip_zones=flips)
+    entries = replace(e5, runner_trail_points=e5.runner_trail_points * k,
+                      runner_trail_step=e5.runner_trail_step * k,
+                      layer2_min_distance=e5.layer2_min_distance * k)
+    return replace(pc, m15_zones=True, m15_pipeline=pipe, m15_entries=entries)

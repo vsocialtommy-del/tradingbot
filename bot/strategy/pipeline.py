@@ -162,6 +162,9 @@ class StrategyPipelineConfig:
     reaches its TP; bodies closing into it don't kill it. ``"first_touch"``
     is the old rule (``require_fresh_since_bos`` / ``used_once_left`` and
     the body checks). See :class:`bot.strategy.strong_point.StrongPointConfig`."""
+    flip_zones: bool = False
+    """Add flip zones (26 Dec 2026, :mod:`bot.strategy.flip_zones`): an M / W
+    zone that based inside and then failed, traded the other way."""
     fendi_tp_cycles: int = 1
     """Touch -> TP trips that use a zone up under Fendi freshness (26 Dec
     2026, second touch). See :class:`bot.strategy.strong_point.StrongPointConfig`."""
@@ -263,6 +266,9 @@ def run_strategy_pipeline(
     else:
         patterns = detect_patterns(df, pattern_cfg)
         wick_extend = cfg.zone_wick_extend_bars
+    if cfg.flip_zones and patterns:
+        from bot.strategy.flip_zones import find_flip_zones
+        patterns = list(patterns) + find_flip_zones(patterns, df)
 
     refinement_cfg = RefinementConfig(
         zone_min_size_points=cfg.zone_min_size_points,

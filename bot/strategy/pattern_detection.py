@@ -198,6 +198,10 @@ class Pattern:
     """Vertex patterns: the line-chart low (sell) / high (buy) the leg in
     started from. It is the BOS level the leg out must break and the TP.
     None for classic patterns (BOS uses the last close swing instead)."""
+    is_flip: bool = False
+    """A flip zone (26 Dec 2026, :mod:`bot.strategy.flip_zones`): an old zone
+    that based inside and failed, traded the other way. Its BOS TP sits right
+    by the zone, so the bot's minimum reward check is skipped for it."""
 
     @property
     def base_start_index(self) -> int:
