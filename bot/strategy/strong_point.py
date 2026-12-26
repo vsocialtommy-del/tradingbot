@@ -111,6 +111,11 @@ class StrongPointConfig:
     BOS swing, 0.3 early) without a trade. A zone that has been traded is
     still done for good (the bot's traded-zone list). ``require_fresh_since_bos``,
     ``used_once_left`` and the body checks are the ``"first_touch"`` rules."""
+    fendi_tp_cycles: int = 1
+    """Fendi freshness only (26 Dec 2026, Tommy, second touch): how many
+    touch -> TP trips use a zone up. 1 = the first trip uses it (the rule
+    since 23 Nov). 2 = a zone that was touched and went to its TP stays
+    tradeable for one more return; the second trip (or its SL level) uses it."""
     require_fresh_since_bos: bool = True
     used_once_left: bool = True
     """Tommy's freshness rule (13 Nov 2026, both bots): once a candle has
@@ -216,7 +221,8 @@ def validate_strong_point(
             # From the end of the leg out, not the BOS: a touch before the
             # BOS that then went on to the TP has used the zone too.
             since = min(refined.source_pattern.impulse_after.end_index, bos_idx)
-            if _fendi_used(refined, df, since, float(broken_swing.price)):
+            if _fendi_used(refined, df, since, float(broken_swing.price),
+                           tp_cycles=cfg.fendi_tp_cycles):
                 failures.append("ZONE_USED_SINCE_BOS")
                 return _build_unvalidated(refined, failures)
         elif cfg.require_fresh_since_bos and _zone_touched_after(
@@ -372,29 +378,45 @@ def _zone_touched_after(
 
 def _fendi_used(
     refined: RefinedZone, df: pd.DataFrame, since_idx: int, bos_price: float,
-    *, sl_frac: float = 0.3, tp_buffer: float = 0.3,
+    *, sl_frac: float = 0.3, tp_buffer: float = 0.3, tp_cycles: int = 1,
 ) -> bool:
     """Fendi freshness (23 Nov 2026): True iff, after bar ``since_idx``
     (the end of the zone's leg out), price reached the zone's SL level
     (``sl_frac`` of the zone height past the far edge), or touched the
     zone and later reached its TP (the BOS swing, ``tp_buffer`` early),
     whether that touch came before or after the BOS. Touches that don't go
-    on to the TP leave the zone fresh."""
+    on to the TP leave the zone fresh.
+
+    ``tp_cycles`` (26 Dec 2026, second touch): how many touch -> TP trips
+    it takes. With 2 a trip counts, then the next touch after that TP
+    starts the second one."""
     if since_idx + 1 >= len(df):
         return False
     top, bottom = float(refined.top), float(refined.bottom)
     h = top - bottom
     highs = df["high"].to_numpy()[since_idx + 1:]
     lows = df["low"].to_numpy()[since_idx + 1:]
-    if refined.direction == "BUY":
-        if (lows <= bottom - sl_frac * h).any():
-            return True
-        t = np.nonzero(lows <= top)[0]
-        return bool(len(t) and (highs[t[0]:] >= bos_price - tp_buffer).any())
-    if (highs >= top + sl_frac * h).any():
+    buy = refined.direction == "BUY"
+    if buy and (lows <= bottom - sl_frac * h).any():
         return True
-    t = np.nonzero(highs >= bottom)[0]
-    return bool(len(t) and (lows[t[0]:] <= bos_price + tp_buffer).any())
+    if not buy and (highs >= top + sl_frac * h).any():
+        return True
+    touch = (lows <= top) if buy else (highs >= bottom)
+    tp = (highs >= bos_price - tp_buffer) if buy else (lows <= bos_price + tp_buffer)
+    i, trips = 0, 0
+    while i < len(highs):
+        t = np.nonzero(touch[i:])[0]
+        if not len(t):
+            return False
+        t0 = i + int(t[0])
+        u = np.nonzero(tp[t0:])[0]
+        if not len(u):
+            return False
+        trips += 1
+        if trips >= tp_cycles:
+            return True
+        i = t0 + int(u[0]) + 1
+    return False
 
 
 def _reentered_after_leaving(
