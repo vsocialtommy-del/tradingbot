@@ -242,6 +242,36 @@ def tp_with_live_spread(direction: str, tp: float, spread: float) -> float:
     return round(tp - spread, 2) if direction == "BUY" else round(tp + spread, 2)
 
 
+class TradedZones(set):
+    """The traded-zone list with a limit (26 Dec 2026, second touch):
+    ``zone_id in traded`` is True once the zone has had ``limit`` setups.
+    ``add`` counts one setup. With limit 1 it's a plain set."""
+
+    def __init__(self, limit: int = 1, zone_ids: Any = ()) -> None:
+        super().__init__()
+        self.limit = max(1, int(limit))
+        self.count: dict[Any, int] = {}
+        for z in zone_ids:
+            self.add(z)
+
+    def add(self, zone_id: Any) -> None:
+        self.count[zone_id] = self.count.get(zone_id, 0) + 1
+        if self.count[zone_id] >= self.limit:
+            super().add(zone_id)
+
+    def use_up(self, zone_id: Any) -> None:
+        """Done for good now, whatever the count (a fill that gapped through)."""
+        self.count[zone_id] = self.limit
+        super().add(zone_id)
+
+    def discard(self, zone_id: Any) -> None:
+        self.count.pop(zone_id, None)
+        super().discard(zone_id)
+
+    def __contains__(self, zone_id: object) -> bool:
+        return self.count.get(zone_id, 0) >= self.limit
+
+
 @dataclass(frozen=True)
 class BotLoopConfig:
     """Cadence + assembly knobs for the orchestrator."""
@@ -426,6 +456,15 @@ class BotLoopConfig:
     minimum stop and minimum reward checks still use the normal SL, so the
     same zones trade; only the stop (and so the lot size) changes.
     None = off."""
+    zone_trade_limit: int = 1
+    """Setups a zone can have before it's done (26 Dec 2026, Tommy, second
+    touch). 1 = a zone is traded once, ever. 2 = a zone whose first trade
+    hit its TP gets one more trade on its next return (with
+    ``fendi_tp_cycles=2`` on the zones' pipeline, which keeps it fresh after
+    one touch -> TP trip; a loss reaches its SL level and kills it).
+    12-month replay, Claude FTMO, M5, £100: 109 trades +£3,165, worst
+    drawdown -£481, 3 losing months vs 84 trades +£2,704, -£372, 3. The 26
+    second-touch trades: 31% win, +£385. Claude FTMO: 2."""
     m5_tp_r: float | None = None
     """M5 W / M zones' TP1 at this many times the SL distance from the entry
     (17 Dec 2026, Tommy), instead of the BOS level. The minimum reward
@@ -642,9 +681,10 @@ class Bot:
         self._pending_flipped_zones:  list[tuple[ValidatedZone, UUID]] = []
 
         # Zones the bot has placed a setup on. Same rule as the
-        # backtest's ``traded_keys``: a zone is traded once, ever.
+        # backtest's ``traded_keys``: a zone is traded once, ever
+        # (``zone_trade_limit`` times with the second touch, 26 Dec 2026).
         # Hydrated from Supabase on startup.
-        self._traded_zone_ids: set[UUID] = set()
+        self._traded_zone_ids: set[UUID] = TradedZones(self.config.zone_trade_limit)
         self._low_reward_zone_ids: set[UUID] = set()
         """Zones skipped for a TP too close to the entry: their TP, entry
         and SL don't change, so they are never tried again (as backtested)."""
@@ -841,7 +881,9 @@ class Bot:
     def _hydrate_traded_zone_ids(self) -> None:
         """Every zone that already had a setup placed on it."""
         setups = self.supabase.get_setups_by_status(list(TRADED_SETUP_STATUSES))
-        self._traded_zone_ids = {s.zone_id for s in setups or []}
+        self._traded_zone_ids = TradedZones(
+            self.config.zone_trade_limit, [s.zone_id for s in setups or []],
+        )
         logger.info(
             f"bot startup: {len(self._traded_zone_ids)} zones already traded"
         )
@@ -3155,7 +3197,11 @@ class Bot:
             # 23 Nov 2026: a fill that gapped through the zone uses the zone
             # up. Retrying would open and close again every tick (19 times
             # in 27 s on Claude FTMO), paying the spread each time.
-            self._traded_zone_ids.add(zone_id)
+            # 26 Dec 2026: no second touch on it either.
+            if isinstance(self._traded_zone_ids, TradedZones):
+                self._traded_zone_ids.use_up(zone_id)
+            else:
+                self._traded_zone_ids.add(zone_id)
             logger.warning(
                 f"zone {zone_id} used: Layer 1 gapped through it; not retrying"
             )

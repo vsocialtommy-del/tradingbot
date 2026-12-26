@@ -162,6 +162,9 @@ class StrategyPipelineConfig:
     reaches its TP; bodies closing into it don't kill it. ``"first_touch"``
     is the old rule (``require_fresh_since_bos`` / ``used_once_left`` and
     the body checks). See :class:`bot.strategy.strong_point.StrongPointConfig`."""
+    fendi_tp_cycles: int = 1
+    """Touch -> TP trips that use a zone up under Fendi freshness (26 Dec
+    2026, second touch). See :class:`bot.strategy.strong_point.StrongPointConfig`."""
     require_fresh_since_bos: bool = True
     used_once_left: bool = True
     """Zone used once price has left it and come back, even before the
@@ -274,6 +277,7 @@ def run_strategy_pipeline(
         require_fresh_since_bos=cfg.require_fresh_since_bos,
         used_once_left=cfg.used_once_left,
         freshness=cfg.freshness,
+        fendi_tp_cycles=cfg.fendi_tp_cycles,
     )
 
     # Swings are needed by every pattern's BOS check; compute them once.
