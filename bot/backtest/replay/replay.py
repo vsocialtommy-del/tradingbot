@@ -129,10 +129,11 @@ class Flags:
     m1_fvg: bool = False
     m5: bool = False
     m5_fvg: bool = False
+    m15: bool = False
 
     @property
     def any(self) -> bool:
-        return self.m1_zones or self.m1_fvg or self.m5
+        return self.m1_zones or self.m1_fvg or self.m5 or self.m15
 
 
 @dataclass
@@ -145,10 +146,11 @@ class ReplayResult:
 class Replay:
     def __init__(self, m1: pd.DataFrame, m5: pd.DataFrame, near: dict[str, pd.Series], *,
                  start: pd.Timestamp, end: pd.Timestamp, costs: BrokerCosts | None = None,
-                 every_minute: bool = False, state_dir: str = "backtest_work") -> None:
-        self.m1df, self.m5df = m1, m5
+                 every_minute: bool = False, state_dir: str = "backtest_work",
+                 m15: pd.DataFrame | None = None) -> None:
+        self.m1df, self.m5df, self.m15df = m1, m5, m15
         self.start, self.end = start, end
-        self.market = Market(m1, m5)
+        self.market = Market(m1, m5, m15)
         self.near = near
         self.every_minute = every_minute
         self.flags = Flags()
@@ -157,11 +159,11 @@ class Replay:
         self.broker = SimBroker(ohlc=self.market.get, costs=costs or BrokerCosts())
         self.sb = FakeSupabase(lambda: self.clock.utc)
         self.state_dir = Path(state_dir)
-        self.memo = RawMemo({"M1": m1, "M5": m5})
+        self.memo = RawMemo({"M1": m1, "M5": m5, **({"M15": m15} if m15 is not None else {})})
         self.memo.install()
         _install_fast_helpers()
         self.bot = self._build_bot()
-        self.scans = {"m1": 0, "m5": 0}
+        self.scans = {"m1": 0, "m5": 0, "m15": 0}
 
     # ------------------------------------------------------------------ #
 
@@ -213,6 +215,21 @@ class Replay:
 
         bot._detect_new_zones = detect
         bot._plan_m5_candidates = plan_m5
+
+        real_m15 = bot._plan_m15_candidates
+
+        def plan_m15() -> list:
+            # 26 Dec 2026: M15 zones, scanned near an M15 zone (``need_m15``).
+            if replay.m15df is None:
+                return []
+            if replay.every_minute or flags.m15:
+                replay.scans["m15"] += 1
+                return real_m15()
+            bot._plan_m15_pending = []
+            bot._plan_m15_df = None
+            return []
+
+        bot._plan_m15_candidates = plan_m15
 
         real_pipeline = bot_main.run_strategy_pipeline
         m1_cfg = bot.strategy_pipeline_config
@@ -278,6 +295,7 @@ class Replay:
             self.flags.m1_fvg = bool(near["fvg1"][i])
             self.flags.m5 = bool(near["need_m5"][i])
             self.flags.m5_fvg = bool(near["fvg5"][i])
+            self.flags.m15 = bool(near["need_m15"][i]) if "need_m15" in near else False
             busy = self.broker.busy()
             if busy:
                 busy_tail = 3

@@ -593,6 +593,10 @@ class Bot:
         self._plan_m5_df: pd.DataFrame | None = None
         self._plan_m5_pending: list[tuple[ValidatedZone, UUID]] = []
         self._plan_m5_cache: VertexPatternCache | None = None
+        # 26 Dec 2026: M15 zones (``plan.m15_zones``), same as the M5 ones.
+        self._plan_m15_df: pd.DataFrame | None = None
+        self._plan_m15_pending: list[tuple[ValidatedZone, UUID]] = []
+        self._plan_m15_cache: VertexPatternCache | None = None
         # FVG setups (human FVG, or the FVG spam bot): the levels of the FVG zones found on
         # the last scan, per timeframe, by zone key.
         self._fvg_levels: dict[str, dict[tuple, TradeLevels]] = {"M1": {}, "M5": {}}
@@ -1550,7 +1554,7 @@ class Bot:
             # FVG setups on M1 (human FVG, 23 Nov 2026), alongside the M / W zones.
             new_pipeline_pending += self._fvg_candidates(df, "M1")
             # Claude's plan: M5 zones first (the backtest checked M5 then M1).
-            m5_cands = self._plan_m5_candidates()
+            m5_cands = self._plan_m5_candidates() + self._plan_m15_candidates()
             if self.config.plan.m5_priority:
                 # 19 Nov 2026: an M1 zone that overlaps a fresh M5 zone is
                 # traded as the M5 trade (M5 SL / TP / runner), not as M1.
@@ -1590,54 +1594,100 @@ class Bot:
         alongside the M1 zones. Re-scanned when a new M5 candle appears;
         in between the last scan's zones are reused. Each one is saved
         (tagged "M5") and remembered as an M5 zone for placement."""
+        return self._plan_tf_candidates("M5")
+
+    def _plan_m15_candidates(self) -> list[tuple[ValidatedZone, UUID]]:
+        """Fresh M15 zones (26 Dec 2026, Tommy): the M5 rules on M15 candles
+        with the point sizes scaled up (``plan.m15_scale``), plus flip
+        zones. Saved tagged "M15". Off unless ``plan.m15_zones``."""
+        plan = self.config.plan
+        if plan is None or not plan.m15_zones:
+            return []
+        return self._plan_tf_candidates("M15")
+
+    def _plan_tf_candidates(self, tf: str) -> list[tuple[ValidatedZone, UUID]]:
         plan = self.config.plan
         if plan is None:
             return []
+        m15 = tf == "M15"
+        pipe = plan.m15_pipeline if m15 else plan.m5_pipeline
+        count = plan.m15_ohlc_count if m15 else plan.m5_ohlc_count
+        fallback = plan.m15_fallback_count if m15 else plan.m5_fallback_count
+        name = "m15" if m15 else "m5"
         try:
-            df5 = self._get_ohlc_with_fallback(
-                "M5", plan.m5_ohlc_count, plan.m5_fallback_count, "plan_m5",
-            )
+            dft = self._get_ohlc_with_fallback(tf, count, fallback, f"plan_{name}")
         except Exception:
-            logger.exception("plan: M5 OHLC fetch failed; using the last M5 zones")
-            df5 = None
-        prev = self._plan_m5_df
-        if df5 is not None and len(df5) and (prev is None or df5.index[-1] != prev.index[-1]):
-            recent = plan.m5_fallback_count
+            logger.exception(f"plan: {tf} OHLC fetch failed; using the last {tf} zones")
+            dft = None
+        prev = getattr(self, f"_plan_{name}_df")
+        if dft is not None and len(dft) and (prev is None or dft.index[-1] != prev.index[-1]):
+            recent = fallback
             try:
-                self._run_zone_lifecycle(df5.iloc[-recent:] if len(df5) > recent else df5, only="M5")
+                self._run_zone_lifecycle(dft.iloc[-recent:] if len(dft) > recent else dft, only=tf)
             except Exception:
-                logger.exception("plan: M5 zone lifecycle pass raised")
+                logger.exception(f"plan: {tf} zone lifecycle pass raised")
             try:
                 t0 = time.monotonic()
                 pats = None
-                if len(df5) > recent and plan.m5_pipeline.pattern_detector == "vertex":
-                    vcfg = vertex_config(plan.m5_pipeline)
-                    if self._plan_m5_cache is None or self._plan_m5_cache.cfg != vcfg:
-                        self._plan_m5_cache = VertexPatternCache(vcfg)
-                    pats = self._plan_m5_cache.patterns(df5)
-                zones = (run_strategy_pipeline(df5, plan.m5_pipeline, patterns=pats)
-                         if pats is not None else run_strategy_pipeline(df5, plan.m5_pipeline))
+                if len(dft) > recent and pipe.pattern_detector == "vertex":
+                    vcfg = vertex_config(pipe)
+                    cache = getattr(self, f"_plan_{name}_cache")
+                    if cache is None or cache.cfg != vcfg:
+                        cache = VertexPatternCache(vcfg)
+                        setattr(self, f"_plan_{name}_cache", cache)
+                    pats = cache.patterns(dft)
+                zones = (run_strategy_pipeline(dft, pipe, patterns=pats)
+                         if pats is not None else run_strategy_pipeline(dft, pipe))
                 secs = time.monotonic() - t0
-                if not getattr(self, "_logged_m5_scan", False) or secs > 10:
-                    self._logged_m5_scan = True
-                    logger.info(f"plan: M5 zone scan {len(df5)} bars in {secs:.1f}s, {len(zones)} zones")
+                if not getattr(self, f"_logged_{name}_scan", False) or secs > 10:
+                    setattr(self, f"_logged_{name}_scan", True)
+                    logger.info(f"plan: {tf} zone scan {len(dft)} bars in {secs:.1f}s, {len(zones)} zones")
             except Exception:
-                logger.exception("plan: M5 strategy pipeline raised; using the last M5 zones")
+                logger.exception(f"plan: {tf} strategy pipeline raised; using the last {tf} zones")
             else:
                 pending: list[tuple[ValidatedZone, UUID]] = []
                 for z in zones:
                     if not (z.is_strong_point and z.refined_zone.is_tradeable):
                         continue
-                    zid = self._persist_zone_if_new(z, timeframe="M5")
+                    zid = self._persist_zone_if_new(z, timeframe=tf)
                     if zid is None:
                         continue
-                    self._zone_tf[zid] = "M5"
+                    self._zone_tf[zid] = tf
                     pending.append((z, zid))
-                # FVG setups on M5 (human FVG, 23 Nov 2026).
-                pending += self._fvg_candidates(df5, "M5")
-                self._plan_m5_pending = pending
-                self._plan_m5_df = df5
-        return [(z, zid) for z, zid in self._plan_m5_pending if zid not in self._traded_zone_ids]
+                if not m15:
+                    # FVG setups on M5 (human FVG, 23 Nov 2026).
+                    pending += self._fvg_candidates(dft, "M5")
+                setattr(self, f"_plan_{name}_pending", pending)
+                setattr(self, f"_plan_{name}_df", dft)
+        return [(z, zid) for z, zid in getattr(self, f"_plan_{name}_pending")
+                if zid not in self._traded_zone_ids]
+
+    def _plan_df(self, tf: str | None) -> pd.DataFrame | None:
+        """The candles a Claude's plan M5 / M15 zone was found on."""
+        return self._plan_m15_df if tf == "M15" else self._plan_m5_df
+
+    def _levels_cfg(self, tf: str | None) -> LevelsConfig:
+        """SL / TP settings for a zone on ``tf``: M15 zones get the point
+        sizes scaled by ``plan.m15_scale`` (26 Dec 2026)."""
+        cfg = self.config.levels
+        plan = self.config.plan
+        if tf == "M15" and plan is not None:
+            k = plan.m15_scale
+            cfg = replace(cfg, swing_buffer_points=cfg.swing_buffer_points * k,
+                          tp_spread_buffer=cfg.tp_spread_buffer * k)
+        return cfg
+
+    def _min_sl_points(self, tf: str | None) -> float | None:
+        """``min_sl_points``, scaled by ``plan.m15_scale`` for M15 zones."""
+        v = self.config.min_sl_points
+        plan = self.config.plan
+        if v and tf == "M15" and plan is not None:
+            return v * plan.m15_scale
+        return v
+
+    def _is_plan_tf(self, tf: str | None) -> bool:
+        """An M5 or M15 zone of Claude's plan: the M5 bot's trade rules."""
+        return self.config.plan is not None and tf in PLAN_TFS
 
     def _fvg_candidates(self, df: pd.DataFrame, tf: str) -> list[tuple[ValidatedZone, UUID]]:
         """Claude FTMO FVG setups that are live now on ``tf`` ("M1" or
@@ -1741,8 +1791,9 @@ class Bot:
 
     def _zone_timeframe(self, zone_id: UUID | None) -> str:
         """"M5" for a Claude's plan M5 zone, else the bot's own timeframe."""
-        if zone_id is not None and self._zone_tf.get(zone_id) == "M5":
-            return "M5"
+        tf = self._zone_tf.get(zone_id) if zone_id is not None else None
+        if tf in PLAN_TFS:
+            return tf
         return self.config.ohlc_timeframe
 
     def _setup_timeframe(self, setup: Any) -> str:
@@ -1753,8 +1804,8 @@ class Bot:
         if tf is not None:
             return tf
         zid = getattr(setup, "zone_id", None)
-        if zid is not None and self._zone_tf.get(zid) == "M5":
-            tf = "M5"
+        if zid is not None and self._zone_tf.get(zid) in PLAN_TFS:
+            tf = self._zone_tf[zid]
         elif zid is not None:
             try:
                 row = self.supabase.get_zone_by_id(zid)
@@ -1769,8 +1820,12 @@ class Bot:
 
     def _trail_for_setup(self, setup: Any) -> float:
         plan = self.config.plan
-        if plan is not None and self._setup_timeframe(setup) == "M5":
-            return plan.m5_entries.runner_trail_points
+        if plan is not None:
+            tf = self._setup_timeframe(setup)
+            if tf == "M15":
+                return plan.m15_entries.runner_trail_points
+            if tf == "M5":
+                return plan.m5_entries.runner_trail_points
         return self.config.xautism_entries.runner_trail_points
 
     def _refresh_stack_candidates(self, m5_zones: list[ValidatedZone]) -> None:
@@ -2205,13 +2260,14 @@ class Bot:
                     # An M5 trade can open beside an M1 trade (never two M5);
                     # an M1 trade only when nothing else is open.
                     tf_c = self._zone_timeframe(zid)
-                    ok = ("M5" not in busy_tfs) if tf_c == "M5" else not busy_tfs
+                    # 26 Dec 2026: M15 has its own slot (one M5 + one M15 at once).
+                    ok = (tf_c not in busy_tfs) if tf_c in PLAN_TFS else not busy_tfs
                     if not ok:
                         remaining.append((zone, zid))
                         continue
-                    if (tf_c == "M5" and plan.m5_risk_mult > 1.0
+                    if (tf_c in PLAN_TFS and plan.m5_risk_mult > 1.0
                             and self.daily_risk.check(datetime.now(timezone.utc),
-                                                      self._risk_for("M5")).blocked):
+                                                      self._risk_for(tf_c)).blocked):
                         # The bigger M5 risk must still fit inside the dead stop.
                         remaining.append((zone, zid))
                         continue
@@ -2233,8 +2289,8 @@ class Bot:
                     break
                 tf = self._zone_timeframe(zid) if not is_flipped_retrade else None
                 zone_df = df
-                if tf == "M5" and self.config.plan is not None:
-                    zone_df = self._plan_m5_df
+                if tf in PLAN_TFS and self.config.plan is not None:
+                    zone_df = self._plan_df(tf)
                     if zone_df is None:
                         remaining.append((zone, zid))
                         continue
@@ -2392,8 +2448,11 @@ class Bot:
 
         if self.config.plan is not None:
             # Claude's plan: M5 zones are checked on M5 candles, M1 zones
-            # on M1 candles (``only`` = "M5" for the M5 pass).
-            zones = [z for z in zones if (_zone_tag(z) == "M5") == (only == "M5")]
+            # on M1 candles (``only`` = "M5" for the M5 pass, "M15" for M15).
+            if only in PLAN_TFS:
+                zones = [z for z in zones if _zone_tag(z) == only]
+            else:
+                zones = [z for z in zones if _zone_tag(z) not in PLAN_TFS]
         for z in zones:
             # PR #58: FLIPPED zones get their own narrow consumption-
             # only path. The retest direction is ``flipped_direction``,
@@ -2518,7 +2577,7 @@ class Bot:
         closer than ``levels.sl``), or None when off / not an M5 zone / it
         wouldn't move the stop."""
         pct = self.config.m5_sl_zone_pct
-        if pct is None or (timeframe or self.config.ohlc_timeframe) != "M5":
+        if pct is None or (timeframe or self.config.ohlc_timeframe) not in PLAN_TFS:
             return None
         h = float(zone.top) - float(zone.bottom)
         if zone.direction == "BUY":
@@ -2593,6 +2652,8 @@ class Bot:
         pcfg = self.strategy_pipeline_config
         if timeframe == "M5" and self.config.plan is not None:
             pcfg = self.config.plan.m5_pipeline
+        elif timeframe == "M15" and self.config.plan is not None:
+            pcfg = self.config.plan.m15_pipeline
         # 0. Dedup — skip if a CONFIRMED/ACTIVE/CONSUMED/VIOLATED/FLIPPED
         # zone with overlapping bounds already exists (within the
         # freshness window). PR #59 added CONFIRMED + ACTIVE to the
@@ -2627,7 +2688,7 @@ class Bot:
                 f"(needs {self.config.m1_min_leg_out:g})"
             )
             return False
-        if (timeframe == "M5" and self.config.m5_clear_bos_frac
+        if (timeframe in PLAN_TFS and self.config.m5_clear_bos_frac
                 and not self._has_clear_bos(zone, ohlc_df, zone_id)):
             return False
         fvg_levels = self._fvg_levels_for(zone)
@@ -2770,7 +2831,8 @@ class Bot:
         # 0d. H1 trend (24 Nov 2026, M5 bot): M5 W / M zones only trade with
         # the H1 trend (last closed H1 close vs its 50 EMA).
         period = self.config.h1_trend_ema_period
-        if period and fvg_levels is None and (timeframe or self.config.ohlc_timeframe) == "M5":
+        if (period and fvg_levels is None
+                and (timeframe or self.config.ohlc_timeframe) in PLAN_TFS):
             trend = h1_ema_trend(ohlc_df.iloc[:-1] if len(ohlc_df) > 1 else ohlc_df, period)
             if not h1_trend_allows(zone.direction, trend):
                 msg = (f"new setup skipped: {zone.direction} zone "
@@ -2812,7 +2874,7 @@ class Bot:
             # (human: middle of the gap, past the sweep, next liquidity).
             levels = fvg_levels
         elif self.config.levels.enabled:
-            levels = compute_levels(zone, ohlc_df, self.config.levels)
+            levels = compute_levels(zone, ohlc_df, self._levels_cfg(timeframe))
         # The normal (30%) SL: the minimum stop / reward checks use it even
         # when M1 zones take a wider stop (m1_sl_zone_pct).
         check_sl: float | None = None
@@ -2877,15 +2939,16 @@ class Bot:
         # under ``min_sl_points`` from the entry. Live 24 Nov - 14 Dec: stops
         # under 4 pts won 39% on FTMO (-£91); a year's backtest kept the
         # profit and cut the worst drawdown from -£2,211 to -£1,257.
-        if self.config.min_sl_points:
+        min_sl = self._min_sl_points(timeframe)
+        if min_sl:
             sl_pts = abs(float(entry_price) - float(sl_price if check_sl is None else check_sl))
-            if sl_pts < self.config.min_sl_points:
+            if sl_pts < min_sl:
                 self._small_stop_zone_ids.add(zone_id)
                 logger.info(
                     f"new setup skipped: {zone.direction} zone "
                     f"{zone.bottom:.2f}-{zone.top:.2f} SL {float(sl_price):.2f} only "
                     f"{sl_pts:.2f} pts from entry {float(entry_price):.2f} "
-                    f"(needs {self.config.min_sl_points:g})"
+                    f"(needs {min_sl:g})"
                 )
                 return False
 
@@ -2918,7 +2981,10 @@ class Bot:
         # 2b. Minimum reward (24 Nov 2026): skip a W / M zone whose TP is
         # closer to the entry than ``min_reward_frac`` (M5 zones) /
         # ``min_reward_frac_m1`` (M1 zones) of the SL distance.
-        frac = (self.config.min_reward_frac_m1
+        # 26 Dec 2026: not for a flip zone, whose BOS (the old zone breaking)
+        # sits right by the zone; it trades the 2R TP.
+        is_flip = bool(getattr(getattr(zone.refined_zone, "source_pattern", None), "is_flip", False))
+        frac = None if is_flip else (self.config.min_reward_frac_m1
                 if (timeframe or self.config.ohlc_timeframe) == "M1"
                 else self.config.min_reward_frac)
         if frac and fvg_levels is None:
@@ -2937,7 +3003,7 @@ class Bot:
         # minimum reward check (which still uses the BOS TP), M5 W / M zones
         # take TP1 at ``m5_tp_r`` x the SL distance from the entry.
         if (self.config.m5_tp_r and fvg_levels is None
-                and (timeframe or self.config.ohlc_timeframe) == "M5"):
+                and (timeframe or self.config.ohlc_timeframe) in PLAN_TFS):
             # The normal stop's distance (check_sl when the M5 stop is wider,
             # 20 Dec 2026), so a wider stop doesn't push the TP further out.
             risk_pts = abs(float(entry_price) - float(sl_price if check_sl is None else check_sl))
@@ -3094,7 +3160,7 @@ class Bot:
         trades risk ``plan.m5_risk_mult`` times the £ per trade."""
         cfg = self._risk_now()
         plan = self.config.plan
-        if plan is not None and timeframe == "M5" and plan.m5_risk_mult != 1.0:
+        if plan is not None and timeframe in PLAN_TFS and plan.m5_risk_mult != 1.0:
             cfg = replace(cfg, risk_per_trade=cfg.risk_per_trade * plan.m5_risk_mult)
         return cfg
 
@@ -3110,6 +3176,9 @@ class Bot:
         if timeframe == "M5" and self.config.plan is not None:
             # Claude's plan: M5 trades get the M5 runner (75/25, 4 pt trail).
             xc = self.config.plan.m5_entries
+        elif timeframe == "M15" and self.config.plan is not None:
+            # 26 Dec 2026: M15 trades, the same runner with scaled points.
+            xc = self.config.plan.m15_entries
         # Stacked: the main size goes in at the outer zone.
         layer2_entry = stack.outer_entry if stack is not None else entry_price
         layer2_lots: float | None = None
@@ -3314,8 +3383,8 @@ class Bot:
         views: list[ZoneView] = []
         for zone, _zid in list(self._pending_pipeline_zones):
             zdf = df
-            if self.config.plan is not None and self._zone_timeframe(_zid) == "M5":
-                zdf = self._plan_m5_df
+            if self.config.plan is not None and self._zone_timeframe(_zid) in PLAN_TFS:
+                zdf = self._plan_df(self._zone_timeframe(_zid))
             key = (zone.direction, round(float(zone.top), 2), round(float(zone.bottom), 2))
             if seen.get(key, 0.0) < cutoff:
                 continue
@@ -3326,7 +3395,7 @@ class Bot:
                 try:
                     lv = self._fvg_levels_for(zone) or (
                         self._m1_wide_levels(zone, zdf, self._zone_timeframe(_zid))
-                        or compute_levels(zone, zdf, self.config.levels))
+                        or compute_levels(zone, zdf, self._levels_cfg(self._zone_timeframe(_zid))))
                     entry, sl, tp1 = lv.entry, lv.sl, lv.tp1
                 except Exception:
                     pass
@@ -3893,6 +3962,10 @@ def _setup_status(setup: Any) -> str | None:
     if isinstance(setup, dict):
         return setup.get("status")
     return getattr(setup, "status", None)
+
+
+PLAN_TFS = ("M5", "M15")
+"""Claude's plan timeframes traded with the M5 bot's rules (M15 since 26 Dec 2026)."""
 
 
 def _zone_tag(zone_row: Any) -> str | None:

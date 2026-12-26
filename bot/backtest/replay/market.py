@@ -45,9 +45,11 @@ class _Frame:
 class Market:
     COLS = ["open", "high", "low", "close", "volume"]
 
-    def __init__(self, m1: pd.DataFrame, m5: pd.DataFrame) -> None:
+    def __init__(self, m1: pd.DataFrame, m5: pd.DataFrame,
+                 m15: pd.DataFrame | None = None) -> None:
         self.m1 = _Frame(m1)
         self.m5 = _Frame(m5)
+        self.m15 = _Frame(m15) if m15 is not None else None
         self.k = 0                 # M1 candle forming now
         self.fo = self.fh = self.fl = self.fc = 0.0
 
@@ -81,6 +83,10 @@ class Market:
         if tf == "M1":
             return self._frame(m1, k - (count - 1), k, int(m1.t[k]),
                                (self.fo, self.fh, self.fl, self.fc, 1.0))
+        if tf == "M15" and self.m15 is not None:
+            # 26 Dec 2026: M15 the same way (the M15 export, forming candle
+            # from the M1 candles of its block).
+            return self._higher(self.m15, 900, count)
         if tf == "M5":
             t_now = int(m1.t[k])
             block = t_now - t_now % (300 * 10**9)
@@ -93,3 +99,14 @@ class Market:
             return self._frame(self.m5, b - (count - 1), b, block,
                                (o, hi, lo, self.fc, 1.0))
         raise ValueError(f"timeframe {tf} not in the replay")
+
+    def _higher(self, f: _Frame, secs: int, count: int) -> pd.DataFrame:
+        m1, k = self.m1, self.k
+        t_now = int(m1.t[k])
+        block = t_now - t_now % (secs * 10**9)
+        j = int(np.searchsorted(m1.t, block))
+        o = m1.o[j] if j < k else self.fo
+        hi = max([self.fh] + list(m1.h[j:k]))
+        lo = min([self.fl] + list(m1.l[j:k]))
+        b = int(np.searchsorted(f.t, block))
+        return self._frame(f, b - (count - 1), b, block, (o, hi, lo, self.fc, 1.0))
