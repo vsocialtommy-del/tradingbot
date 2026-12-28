@@ -132,6 +132,8 @@ class Live:
     m5_close: bool = False    # 22 Dec 2026: he wrote "M5 close" (else his SL is a hard stop)
     risky: bool = False       # 23 Dec 2026: his risky signal, traded at half the risk
     guessed: bool = False     # 24 Dec 2026: a bare price, direction worked out from where price was
+    reply_wait: str = ""      # 28 Dec 2026: his first message came with price still in his zone;
+                              # its reply kind, acted on once price is back out of the zone
 
     @property
     def hard(self) -> bool:
@@ -605,6 +607,25 @@ class FendiTrader:
         for g in self._legs(lv):
             if self._pending(g) is not None:
                 self._cancel(g, "his first message came before it filled")
+        if kind != "bad" and not self._out_of_zone(lv):
+            # 28 Dec 2026 (Tommy, signal 10292): he counts pips from the far
+            # side of his zone, so his message can come with price still in
+            # it. Closing / sharing the SL there put it 0.7 pts under price
+            # and noise took the layers out before his TP. Wait until price
+            # is back out of his zone (every layer green), then do it.
+            lv.reply_wait = kind
+            logger.info(f"fendi: {lv.msg_id} his message came with price still in his zone; "
+                        f"closing / break even wait until price is back out past {lv.near:g}")
+            return
+        self._apply_reply(lv, kind, text)
+
+    def _out_of_zone(self, lv: Live) -> bool:
+        """Price (the side we'd close at) is past his zone edge, out of the zone."""
+        px = self.broker.get_current_price(SYMBOL)
+        now = px["bid"] if lv.d == 1 else px["ask"]
+        return (now - lv.near) * lv.d > 0
+
+    def _apply_reply(self, lv: Live, kind: str, text: str) -> None:
         px = self.broker.get_current_price(SYMBOL)
         now = px["bid"] if lv.d == 1 else px["ask"]       # price we'd close at
         take: set[int] = set()
@@ -671,6 +692,12 @@ class FendiTrader:
                         continue
                     if expired:
                         self._cancel(g, "not filled within 4 hours"); changed = True
+            if lv.reply_wait and filled and self._out_of_zone(lv):
+                kind, lv.reply_wait = lv.reply_wait, ""
+                logger.info(f"fendi: {lv.msg_id} price is back out of his zone: acting on his message now")
+                self._apply_reply(lv, kind, "")
+                changed = True
+                filled = [(g, p) for g in self._legs(lv) if (p := self._position(g)) is not None]
             for g, pos in filled:
                 if not g.be and not lv.hard:              # a hard SL sits at the broker
                     if m5 is None:
