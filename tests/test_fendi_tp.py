@@ -30,6 +30,19 @@ def test_tp_hit_before_fill_cancels(tmp_path):
     assert len(cancels(b)) == 2 and t.live[1].done
 
 
+def test_stand_in_tp_hit_before_fill_cancels_too(tmp_path):
+    """28 Dec 2026 (signal 10296): zone only, no TP yet (stand-in 4 pts past
+    the zone); price went through the stand-in and the layers sat waiting."""
+    t, b = trader(tmp_path, 3595.5, 3595.8)
+    t.on_message(1, "Gold Sell 3599 - 3607", NOW, None)
+    assert not t.live[1].tp_given and t.live[1].tp == 3595
+    t.tick(NOW)
+    assert not cancels(b)
+    b.bid, b.ask = 3593.8, 3594.0                      # through the stand-in TP
+    t.tick(NOW)
+    assert len(cancels(b)) == len(t.live[1].legs) and t.live[1].done
+
+
 def test_posted_with_price_already_past_tp_waits_for_it_to_come_back(tmp_path):
     t, b = trader(tmp_path, 3690.0, 3690.3)            # already below his TP 3696
     t.on_message(1, ZONE, NOW, None)

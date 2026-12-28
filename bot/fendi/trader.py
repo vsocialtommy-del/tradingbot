@@ -758,10 +758,9 @@ class FendiTrader:
     def _tp_before_fill(self, lv: Live) -> bool:
         """22 Dec 2026: price reached his TP while orders were still waiting:
         the move has gone without us, so they're cancelled. Only counts once
-        price has been on the zone side of his TP since he posted, and only
-        for his own TP (not the 4-pt stand-in while it's still missing)."""
-        if not lv.tp_given:
-            return False
+        price has been on the zone side of his TP since he posted. 28 Dec 2026
+        (Tommy, signal 10296): the 4-pt stand-in counts too while his TP is
+        still missing; price went through it and the layers were left waiting."""
         px = self.broker.get_current_price(SYMBOL)
         here = px["bid"] if lv.d == 1 else px["ask"]          # price his TP fills at
         if (lv.tp - here) * lv.d > 0:                         # zone side of his TP
