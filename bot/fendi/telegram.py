@@ -38,10 +38,17 @@ def _as_event(m) -> tuple:
     return ("msg", int(m.id), m.message or "", m.date, int(reply) if reply else None)
 
 
+POLL_SECS = 20
+"""28 Dec 2026: the live update for his 💵 on signal 10296 (12:11) never came;
+the bot only saw it at a restart 10 minutes later. Telegram doesn't promise
+every channel update, so the group is also read every ``POLL_SECS``."""
+
+
 class Listener(threading.Thread):
     """Puts ("msg", id, text, date_utc, reply_to_id) on ``out`` for every new
     message in the group (after catching up from ``since_id``), or
-    ("error", text) if it can't run."""
+    ("error", text) if it can't run. Messages the live updates missed come in
+    from the regular read as ("pmsg", ...)."""
 
     def __init__(self, out: queue.Queue, since_id: int) -> None:
         super().__init__(daemon=True, name="fendi-telegram")
@@ -69,13 +76,31 @@ class Listener(threading.Thread):
                 self.out.put(("error", "Telegram not logged in: run fendi_login.bat"))
                 return
             chat = await client.get_entity(cid)
+            last = [self.since_id]
             if self.since_id:
                 async for m in client.iter_messages(chat, min_id=self.since_id, reverse=True, limit=300):
+                    last[0] = max(last[0], int(m.id))
                     self.out.put(_as_event(m))
+            else:
+                async for m in client.iter_messages(chat, limit=1):
+                    last[0] = int(m.id)
 
             @client.on(events.NewMessage(chats=chat))
             async def _new(ev) -> None:
+                last[0] = max(last[0], int(ev.message.id))
                 self.out.put(_as_event(ev.message))
+
+            async def _poll() -> None:
+                while True:
+                    await asyncio.sleep(POLL_SECS)
+                    try:
+                        async for m in client.iter_messages(chat, min_id=last[0], reverse=True, limit=50):
+                            last[0] = max(last[0], int(m.id))
+                            self.out.put(("pmsg",) + _as_event(m)[1:])
+                    except Exception as exc:  # noqa: BLE001
+                        self.out.put(("warn", f"reading the group failed ({exc})"))
+
+            loop.create_task(_poll())
 
             # 21 Dec 2026: he often edits the SL / TP into a signal later
             @client.on(events.MessageEdited(chats=chat))
