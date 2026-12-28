@@ -1,7 +1,9 @@
 """23 Dec 2026 (Tommy): 5 layers from his zone edge to 20% in, each double the
 one before (1-2-4-8-16), £100 in all. 24 Dec 2026: at his first reply the 2
 filled layers nearest the edge close if in profit, and the rest share one SL at
-the entry of the nearest one left."""
+the entry of the nearest one left. 28 Dec 2026: only once price is back out of
+his zone; a message with price still in it waits for that. The break even waits
+for price halfway from his edge to his TP."""
 from tests.test_fendi import NOW, orders, trader
 
 ZONE = "Gold Sell 3700 - 3710 SL 3712 TP1 3690"      # edge 3700, 20% in = 3702
@@ -57,7 +59,7 @@ def test_first_reply_in_a_loss_closes_nothing(tmp_path):
     b.fill()
     b.bid, b.ask = 3705.0, 3705.3
     t.on_message(2, "💵", NOW, 1)
-    assert not [c for c in b.calls if c[0] in ("close", "part")]
+    assert not [c for c in b.calls if c[0] in ("close", "part", "modify")]
 
 
 def test_his_sl_later_resizes_the_waiting_layers(tmp_path):
@@ -76,17 +78,49 @@ def test_running_cancels_every_waiting_layer(tmp_path):
     assert len([c for c in b.calls if c[0] == "cancel"]) == 5
 
 
-def test_shared_be_needs_price_past_the_nearest_layer(tmp_path):
+def test_message_with_price_in_his_zone_waits_until_it_is_out(tmp_path):
+    """28 Dec 2026 (Tommy, signal 10292): his message came with price still in
+    his zone; the shared stop went 0.7 pts under price and noise took the
+    layers out before his TP. Now nothing closes or moves until price is back
+    out of the zone, then the 2 nearest the edge close, and the rest share a stop
+    once price is halfway to his TP."""
     t, b = trader(tmp_path, 3695.0, 3695.3)
     t.on_message(1, ZONE, NOW, None)
     b.fill()
-    b.bid, b.ask = 3701.0, 3701.3            # past 3701.5 and 3702 only: no shared stop at 3701
+    b.bid, b.ask = 3700.7, 3701.0            # in the zone, edge 3700
     t.on_message(2, "💵", NOW, 1)
+    assert not [c for c in b.calls if c[0] in ("close", "part", "modify")]
+    assert t.live[1].reply_wait == "good"
+    t.tick(NOW)                              # still in the zone
+    assert not [c for c in b.calls if c[0] in ("close", "part", "modify")]
+    b.bid, b.ask = 3699.4, 3699.7            # back out of the zone: every layer green
+    t.tick(NOW)
     legs = t.live[1].legs
+    closed = [g.entry for g in legs if ("close", g.ticket) in b.calls]
+    assert closed == [3700, 3700.5]          # the 2 nearest the edge
+    assert t.live[1].reply_wait == "" and t.live[1].be_wait
+    assert not [c for c in b.calls if c[0] == "modify"]      # break even waits: halfway to TP is 3695
+    b.bid, b.ask = 3694.6, 3694.9
+    t.tick(NOW)
     sls = {c[1]: c[2] for c in b.calls if c[0] == "modify"}
-    own = {g.entry: sls.get(g.ticket) for g in legs}
-    assert own[3701.5] == 3701.5 and own[3702] == 3702                   # each its own break even
-    assert own[3701] is None                                             # in a loss: his SL stays
+    assert {sls[g.ticket] for g in legs if g.entry not in closed} == {3701}
+    assert not t.live[1].be_wait
+
+
+def test_waiting_message_survives_a_restart(tmp_path):
+    t, b = trader(tmp_path, 3695.0, 3695.3)
+    t.on_message(1, ZONE, NOW, None)
+    b.fill()
+    b.bid, b.ask = 3700.7, 3701.0
+    t.on_message(2, "💵", NOW, 1)
+    t.save()
+    t.live.clear()
+    t.load()
+    assert t.live[1].reply_wait == "good" and t.live[1].replied
+    b.bid, b.ask = 3699.4, 3699.7            # out: edge layers close, break even waits
+    t.tick(NOW)
+    t.save(); t.live.clear(); t.load()
+    assert t.live[1].be_wait and t.live[1].reply_wait == ""
 
 
 def test_two_filled_closes_one_and_keeps_one(tmp_path):

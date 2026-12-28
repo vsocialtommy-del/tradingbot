@@ -59,7 +59,7 @@ class Scorecard:
         self.path = self.folder / "scorecard.json"
         self.rows: dict[int, dict] = {}
         try:
-            self.rows = {int(k): v for k, v in json.loads(self.path.read_text()).items()}
+            self.rows = {int(k): v for k, v in json.loads(self.path.read_text(encoding="utf-8")).items()}
         except (OSError, ValueError):
             pass
 
@@ -167,7 +167,7 @@ class Scorecard:
     def save(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.rows, indent=1, ensure_ascii=False))
+        tmp.write_text(json.dumps(self.rows, indent=1, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.path)
         with (self.folder / "scorecard.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)

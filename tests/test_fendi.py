@@ -173,15 +173,20 @@ def test_m5_rule_needs_open_and_close_past_his_sl(tmp_path):
     assert ("close", 101) in b.calls and ("close", 102) in b.calls and t.live[1].done
 
 
-def test_first_message_be_per_entry_if_in_profit(tmp_path):
+def test_first_message_in_his_zone_waits_then_be(tmp_path):
+    # 28 Dec 2026: with price still in his zone nothing moves until it's out.
     t, b = trader(tmp_path, 3695.0, 3695.3)
     t.on_message(1, SELL, NOW, None)
-    b.fill(); b.bid, b.ask = 3700.5, 3700.8                       # top in loss, 20% in profit
+    b.fill(); b.bid, b.ask = 3700.5, 3700.8                       # in his zone
     t.on_message(2, "Running 25 pips", NOW, 1)
-    assert ("modify", 102, 3701.6) in b.calls
-    assert not any(c[0] == "modify" and c[1] == 101 for c in b.calls)
-    top, l20 = t.live[1].legs
-    assert l20.be and not top.be
+    assert not any(c[0] in ("modify", "close", "part") for c in b.calls)
+    b.bid, b.ask = 3699.0, 3699.3                                 # out of it
+    t.tick(NOW)
+    assert t.live[1].reply_wait == "" and t.live[1].be_wait
+    assert not any(c[0] == "modify" for c in b.calls)             # TP 3696: halfway is 3698
+    b.bid, b.ask = 3697.6, 3697.9
+    t.tick(NOW)
+    assert any(c[0] == "modify" for c in b.calls) and not t.live[1].be_wait
 
 
 def test_risk_hit_closes_everything(tmp_path):
