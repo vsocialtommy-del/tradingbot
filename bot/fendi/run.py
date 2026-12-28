@@ -171,6 +171,24 @@ def _status(mt5, trader, listener_on: bool, started: datetime, risk: float,
     return data
 
 
+def handle_event(trader, ev: tuple) -> None:
+    """One event from the Telegram listener."""
+    if ev[0] in ("msg", "pmsg"):
+        _, mid, text, when, reply_to = ev
+        if ev[0] == "pmsg" and mid > trader.last_msg_id:
+            logger.warning(f"fendi: message {mid} came in from the regular read (the live update missed it)")
+        trader.on_message(mid, text, when.astimezone(timezone.utc), reply_to)
+    elif ev[0] == "edit":
+        _, mid, text, when, reply_to = ev
+        trader.on_edit(mid, text, when.astimezone(timezone.utc), reply_to)
+    elif ev[0] == "ready":
+        logger.info(f"fendi: reading {ev[1]}")
+    elif ev[0] == "warn":
+        logger.warning(f"fendi: {ev[1]}")
+    else:
+        logger.error(f"fendi: {ev[1]}")
+
+
 def run() -> None:
     stop = threading.Event()
 
@@ -210,17 +228,7 @@ def run() -> None:
             retry_at = now + 60
         try:
             while True:
-                ev = events.get_nowait()
-                if ev[0] == "msg":
-                    _, mid, text, when, reply_to = ev
-                    trader.on_message(mid, text, when.astimezone(timezone.utc), reply_to)
-                elif ev[0] == "edit":
-                    _, mid, text, when, reply_to = ev
-                    trader.on_edit(mid, text, when.astimezone(timezone.utc), reply_to)
-                elif ev[0] == "ready":
-                    logger.info(f"fendi: reading {ev[1]}")
-                else:
-                    logger.error(f"fendi: {ev[1]}")
+                handle_event(trader, events.get_nowait())
         except queue.Empty:
             pass
         except Exception as exc:  # noqa: BLE001
