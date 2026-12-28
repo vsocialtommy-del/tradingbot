@@ -77,7 +77,7 @@ def test_first_reply_closes_a_quarter_of_entries_in_profit(tmp_path):
     b.fill()                                                  # 0.01 at 3700 + the rest at 3701.6
     for p in b.positions:
         p["volume"] = 0.01 if p["comment"].endswith(":top") else 0.16
-    b.bid, b.ask = 3697.0, 3697.3                             # both in profit
+    b.bid, b.ask = 3694.5, 3694.8                             # both in profit, halfway to TP
     t.on_message(2, "💵💵", NOW, 1)
     parts = [c for c in b.calls if c[0] == "part"]
     assert parts == [("part", 102, 0.04)]                      # 25% of 0.16; the 0.01 can't split

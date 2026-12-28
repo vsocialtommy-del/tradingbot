@@ -134,6 +134,8 @@ class Live:
     guessed: bool = False     # 24 Dec 2026: a bare price, direction worked out from where price was
     reply_wait: str = ""      # 28 Dec 2026: his first message came with price still in his zone;
                               # its reply kind, acted on once price is back out of the zone
+    be_wait: bool = False     # 28 Dec 2026: edge layers closed; break even waits for price
+                              # halfway from his edge to his TP
 
     @property
     def hard(self) -> bool:
@@ -626,33 +628,64 @@ class FendiTrader:
         return (now - lv.near) * lv.d > 0
 
     def _apply_reply(self, lv: Live, kind: str, text: str) -> None:
+        """His first message, price out of his zone (or a 'risk hit' one):
+        the 2 filled layers nearest the edge close; the rest go to break even
+        once price is halfway to his TP (28 Dec 2026)."""
         px = self.broker.get_current_price(SYMBOL)
         now = px["bid"] if lv.d == 1 else px["ask"]       # price we'd close at
-        take: set[int] = set()
-        shared: float | None = None
-        if LADDER and kind != "bad":
-            held = [g for g in self._legs(lv) if g.name.startswith("L") and self._position(g) is not None]
-            held.sort(key=lambda g: abs(g.entry - lv.near))          # nearest his edge first
-            k = max(min(LADDER_CLOSE_N, len(held) - 1), 0)            # 5 filled -> 2, 2 -> 1, 1 -> 0
-            take = {g.ticket for g in held[:k]}
-            rest = held[k:]
-            if SHARED_BE and rest and (now - rest[0].entry) * lv.d > 0:
-                shared = rest[0].entry                                  # price is past the nearest one left
-        for g in self._legs(lv):
-            pos = self._position(g)
-            if pos is None:
-                continue
-            if g.ticket in take and (now - g.entry) * lv.d > 0:
-                self.broker.close_position(pos["ticket"])
-                g.done = True
-                logger.info(f"fendi: {lv.msg_id} {g.name} closed at his message (one of the {len(take)} nearest the edge), "
-                            f"{g.entry:.2f} -> {now:.2f}")
-                continue
-            if kind == "bad":
+        if kind == "bad":
+            for g in self._legs(lv):
+                pos = self._position(g)
+                if pos is None:
+                    continue
                 self.broker.close_position(pos["ticket"])
                 g.done = True
                 logger.info(f"fendi: {lv.msg_id} {g.name} closed: \"{text[:40]}\"")
-            elif shared is not None and g.ticket not in take and (now - g.entry) * lv.d > 0:
+            return
+        if LADDER:
+            held = [g for g in self._legs(lv) if g.name.startswith("L") and self._position(g) is not None]
+            held.sort(key=lambda g: abs(g.entry - lv.near))          # nearest his edge first
+            k = max(min(LADDER_CLOSE_N, len(held) - 1), 0)            # 5 filled -> 2, 2 -> 1, 1 -> 0
+            take = held[:k]
+            for g in take:
+                pos = self._position(g)
+                if pos is not None and (now - g.entry) * lv.d > 0:
+                    self.broker.close_position(pos["ticket"])
+                    g.done = True
+                    logger.info(f"fendi: {lv.msg_id} {g.name} closed at his message (one of the {len(take)} "
+                                f"nearest the edge), {g.entry:.2f} -> {now:.2f}")
+        if self._halfway(lv):
+            self._break_even(lv)
+        else:
+            lv.be_wait = True
+            logger.info(f"fendi: {lv.msg_id} break even waits for price halfway to his TP "
+                        f"({self._half_price(lv):.2f})")
+
+    def _half_price(self, lv: Live) -> float:
+        return lv.near + (lv.tp - lv.near) / 2
+
+    def _halfway(self, lv: Live) -> bool:
+        """28 Dec 2026 (Tommy): price is at least halfway from his zone edge to
+        his TP, so a break even stop has room (at the edge it sat 0.8 pts under
+        price, and his TP is often only ~4 pts out)."""
+        px = self.broker.get_current_price(SYMBOL)
+        now = px["bid"] if lv.d == 1 else px["ask"]
+        return (now - self._half_price(lv)) * lv.d >= 0
+
+    def _break_even(self, lv: Live) -> None:
+        lv.be_wait = False
+        px = self.broker.get_current_price(SYMBOL)
+        now = px["bid"] if lv.d == 1 else px["ask"]
+        held = [g for g in self._legs(lv) if not g.done and self._position(g) is not None]
+        held.sort(key=lambda g: abs(g.entry - lv.near))
+        shared: float | None = None
+        if LADDER and SHARED_BE and held and (now - held[0].entry) * lv.d > 0:
+            shared = held[0].entry                                    # the nearest one left
+        for g in held:
+            pos = self._position(g)
+            if pos is None:
+                continue
+            if shared is not None and (now - g.entry) * lv.d > 0:
                 self.broker.modify_order(pos["ticket"], sl=shared)
                 g.be = True
                 logger.info(f"fendi: {lv.msg_id} {g.name} SL to the shared break even {shared:.2f} "
@@ -668,7 +701,7 @@ class FendiTrader:
                 g.be = True
                 logger.info(f"fendi: {lv.msg_id} {g.name} {took}SL to break even {g.entry:.2f}")
             else:
-                logger.info(f"fendi: {lv.msg_id} {g.name} in a loss at his message; his SL stays")
+                logger.info(f"fendi: {lv.msg_id} {g.name} in a loss at break even time; his SL stays")
 
     # ---- housekeeping (every few seconds) ---------------------------------
     def tick(self, now: datetime) -> None:
@@ -698,6 +731,10 @@ class FendiTrader:
                 self._apply_reply(lv, kind, "")
                 changed = True
                 filled = [(g, p) for g in self._legs(lv) if (p := self._position(g)) is not None]
+            if lv.be_wait and filled and self._halfway(lv):
+                logger.info(f"fendi: {lv.msg_id} price is halfway to his TP: break even now")
+                self._break_even(lv)
+                changed = True
             for g, pos in filled:
                 if not g.be and not lv.hard:              # a hard SL sits at the broker
                     if m5 is None:

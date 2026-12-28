@@ -182,8 +182,11 @@ def test_first_message_in_his_zone_waits_then_be(tmp_path):
     assert not any(c[0] in ("modify", "close", "part") for c in b.calls)
     b.bid, b.ask = 3699.0, 3699.3                                 # out of it
     t.tick(NOW)
-    assert any(c[0] in ("modify", "close", "part") for c in b.calls)
-    assert t.live[1].reply_wait == ""
+    assert t.live[1].reply_wait == "" and t.live[1].be_wait
+    assert not any(c[0] == "modify" for c in b.calls)             # TP 3696: halfway is 3698
+    b.bid, b.ask = 3697.6, 3697.9
+    t.tick(NOW)
+    assert any(c[0] == "modify" for c in b.calls) and not t.live[1].be_wait
 
 
 def test_risk_hit_closes_everything(tmp_path):
