@@ -1,7 +1,5 @@
 """28 Dec 2026: Telegram missed the live update for his 💵 on signal 10296; the
 group is also read every 20 s, and those messages go through the same path."""
-from datetime import datetime, timezone
-
 from bot.fendi.run import handle_event
 from tests.test_fendi import NOW, trader
 
@@ -30,4 +28,3 @@ def test_warn_and_ready_events_do_nothing_to_trades(tmp_path):
     handle_event(t, ("ready", "Golden Results Signal"))
     handle_event(t, ("warn", "reading the group failed (x)"))
     assert not b.calls and not t.live
-    assert datetime.now(timezone.utc) >= NOW
