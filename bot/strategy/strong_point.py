@@ -116,6 +116,9 @@ class StrongPointConfig:
     touch -> TP trips use a zone up. 1 = the first trip uses it (the rule
     since 23 Nov). 2 = a zone that was touched and went to its TP stays
     tradeable for one more return; the second trip (or its SL level) uses it."""
+    fendi_touch_after_bos: bool = False
+    """29 Dec 2026 (Tommy): Fendi freshness only counts touches from the BOS
+    on (a touch before it was before the zone was a zone)."""
     require_fresh_since_bos: bool = True
     used_once_left: bool = True
     """Tommy's freshness rule (13 Nov 2026, both bots): once a candle has
@@ -222,7 +225,8 @@ def validate_strong_point(
             # BOS that then went on to the TP has used the zone too.
             since = min(refined.source_pattern.impulse_after.end_index, bos_idx)
             if _fendi_used(refined, df, since, float(broken_swing.price),
-                           tp_cycles=cfg.fendi_tp_cycles):
+                           tp_cycles=cfg.fendi_tp_cycles,
+                           touch_after_bos=cfg.fendi_touch_after_bos):
                 failures.append("ZONE_USED_SINCE_BOS")
                 return _build_unvalidated(refined, failures)
         elif cfg.require_fresh_since_bos and _zone_touched_after(
@@ -379,6 +383,7 @@ def _zone_touched_after(
 def _fendi_used(
     refined: RefinedZone, df: pd.DataFrame, since_idx: int, bos_price: float,
     *, sl_frac: float = 0.3, tp_buffer: float = 0.3, tp_cycles: int = 1,
+    touch_after_bos: bool = False,
 ) -> bool:
     """Fendi freshness (23 Nov 2026): True iff, after bar ``since_idx``
     (the end of the zone's leg out), price reached the zone's SL level
@@ -389,7 +394,11 @@ def _fendi_used(
 
     ``tp_cycles`` (26 Dec 2026, second touch): how many touch -> TP trips
     it takes. With 2 a trip counts, then the next touch after that TP
-    starts the second one."""
+    starts the second one.
+
+    ``touch_after_bos`` (29 Dec 2026, Tommy): touch -> TP trips only count
+    from the BOS (the first close past ``bos_price``); a touch before it was
+    before the zone was a zone. The SL level still counts from the leg out."""
     if since_idx + 1 >= len(df):
         return False
     top, bottom = float(refined.top), float(refined.bottom)
@@ -404,6 +413,12 @@ def _fendi_used(
     touch = (lows <= top) if buy else (highs >= bottom)
     tp = (highs >= bos_price - tp_buffer) if buy else (lows <= bos_price + tp_buffer)
     i, trips = 0, 0
+    if touch_after_bos:
+        closes = df["close"].to_numpy()[since_idx + 1:]
+        brk = np.flatnonzero(closes > bos_price) if buy else np.flatnonzero(closes < bos_price)
+        if not len(brk):
+            return False
+        i = int(brk[0]) + 1                  # from the bar after the BOS close
     while i < len(highs):
         t = np.nonzero(touch[i:])[0]
         if not len(t):

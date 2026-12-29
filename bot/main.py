@@ -434,6 +434,12 @@ class BotLoopConfig:
     """M1 W / M zones only trade when the leg out of the base (the move that
     made the zone) is at least this many zone heights (18 Dec 2026, Tommy:
     "good moves out of the RBD / DBR"). None = off."""
+    m5_second_touch_sl_pct: float | None = None
+    """A zone's second trade on M5 (the second touch) gets its SL this share
+    of the zone past the far edge instead of ``m5_sl_zone_pct`` (29 Dec
+    2026, Tommy: second touches dig deeper). Same £ risk, so smaller lots;
+    the TP doesn't move. 12-month replay, Claude FTMO, £100: 60% +£4,342 vs
+    40% +£4,120, same worst drawdown (80% +£4,207). None = off."""
     m5_sl_zone_pct: float | None = None
     """M5 W / M zones' SL at least this share of the zone past the far edge
     (20 Dec 2026, Tommy: 0.40) instead of 30%. A swing push that already
@@ -2572,11 +2578,14 @@ class Bot:
         return False
 
     def _m5_wide_sl(self, zone: ValidatedZone, levels: TradeLevels,
-                    timeframe: str | None) -> float | None:
+                    timeframe: str | None, second: bool = False) -> float | None:
         """The wider M5 stop (``m5_sl_zone_pct`` past the far edge, never
         closer than ``levels.sl``), or None when off / not an M5 zone / it
-        wouldn't move the stop."""
+        wouldn't move the stop. A zone's second trade on M5 uses
+        ``m5_second_touch_sl_pct`` when set (29 Dec 2026)."""
         pct = self.config.m5_sl_zone_pct
+        if second and timeframe == "M5" and self.config.m5_second_touch_sl_pct is not None:
+            pct = self.config.m5_second_touch_sl_pct
         if pct is None or (timeframe or self.config.ohlc_timeframe) not in PLAN_TFS:
             return None
         h = float(zone.top) - float(zone.bottom)
@@ -2887,11 +2896,16 @@ class Bot:
                     f"{levels.sl:.2f} -> {wide.sl:.2f}"
                 )
                 levels = wide
-            wide5 = self._m5_wide_sl(zone, levels, timeframe)
+            second = (isinstance(self._traded_zone_ids, TradedZones)
+                      and self._traded_zone_ids.count.get(zone_id, 0) >= 1)
+            wide5 = self._m5_wide_sl(zone, levels, timeframe, second)
             if wide5 is not None:
                 check_sl = levels.sl
+                pct_used = (self.config.m5_second_touch_sl_pct
+                            if second and timeframe == "M5" and self.config.m5_second_touch_sl_pct
+                            else self.config.m5_sl_zone_pct)
                 logger.info(
-                    f"M5 SL at {self.config.m5_sl_zone_pct:.0%} of the zone: "
+                    f"M5 SL at {pct_used:.0%} of the zone{' (second touch)' if second else ''}: "
                     f"{levels.sl:.2f} -> {wide5:.2f} (TP stays at the {levels.sl:.2f} stop's)"
                 )
                 levels = replace(levels, sl=wide5)

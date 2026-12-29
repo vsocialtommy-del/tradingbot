@@ -165,6 +165,9 @@ class StrategyPipelineConfig:
     flip_zones: bool = False
     """Add flip zones (26 Dec 2026, :mod:`bot.strategy.flip_zones`): an M / W
     zone that based inside and then failed, traded the other way."""
+    fendi_touch_after_bos: bool = False
+    """Fendi freshness counts touches from the BOS on (29 Dec 2026). See
+    :class:`bot.strategy.strong_point.StrongPointConfig`."""
     fendi_tp_cycles: int = 1
     """Touch -> TP trips that use a zone up under Fendi freshness (26 Dec
     2026, second touch). See :class:`bot.strategy.strong_point.StrongPointConfig`."""
@@ -284,6 +287,7 @@ def run_strategy_pipeline(
         used_once_left=cfg.used_once_left,
         freshness=cfg.freshness,
         fendi_tp_cycles=cfg.fendi_tp_cycles,
+        fendi_touch_after_bos=cfg.fendi_touch_after_bos,
     )
 
     # Swings are needed by every pattern's BOS check; compute them once.
