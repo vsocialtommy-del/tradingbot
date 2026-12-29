@@ -273,7 +273,10 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                 m5_pipeline=replace(pipeline, zone_min_size_points=6.0, vertex_require_mw=True,
                                     # 26 Dec 2026 (Tommy): second touch (with
                                     # zone_trade_limit=2 below).
-                                    fendi_tp_cycles=2),
+                                    fendi_tp_cycles=2,
+                                    # 29 Dec 2026 (Tommy): touches before the
+                                    # BOS don't count (12-month replay +£112).
+                                    fendi_touch_after_bos=True),
                 m5_entries=replace(base.xautism_entries, m5_close_exit=False),
                 # 16 Dec 2026 (Tommy): FVG off, M / W zones only. Live FTMO
                 # FVG trades 24 Nov - 16 Dec: 4 trades, 4 losses, -£107.50.
@@ -341,6 +344,8 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # -£372, 3 losing months both (trail from the TP
                           # +£3,126, 3R TP +£2,718, BOS then 2R +£1,366).
                           zone_trade_limit=2,
+                          # 29 Dec 2026 (Tommy): second touches get a 60% SL.
+                          m5_second_touch_sl_pct=0.6,
                           # 20 Dec 2026 (Tommy): M5 stop 40% of the zone past the
                           # far edge (was 30%), TP kept where the 30% stop puts it.
                           # 12-month replay, FTMO candles, £50: +£2,279 vs +£2,082,
