@@ -23,25 +23,30 @@ CALENDAR_FROM = "2026-12-18T18:15:00+00:00"
 
 def _broker_offset(mt5) -> timedelta | None:
     """Broker server clock minus UTC, from the latest tick (MT5 gives server
-    time). None when the market is shut and the tick is stale."""
+    time). None when the market is shut and the tick is stale.
+
+    29 Dec 2026: a stale weekend tick that happened to sit within 2 minutes
+    of a whole number of hours (e.g. 71 h old) passed as a "71 h offset" and
+    put Thursday's trades on Saturday / Sunday in the calendar. A real broker
+    clock is UTC-12 to UTC+14, same check as Claude FTMO's."""
     try:
         tick = mt5.get_current_price(SYMBOL)["time"]
     except Exception:  # noqa: BLE001
         return None
     diff = (tick - datetime.now(timezone.utc)).total_seconds()
     hours = round(diff / 3600)
-    if abs(diff - hours * 3600) > 120:
+    if abs(diff - hours * 3600) > 120 or not -12 <= hours <= 14:
         return None
     return timedelta(hours=hours)
 
 
-def _closed_rows(mt5, offset: timedelta) -> list[dict]:
-    """Fendi trades closed in the last 2 days, for the calendar. Both entries
-    of one signal count as one trade (setup_key = his message id)."""
+def _closed_rows(mt5, offset: timedelta, days: float = 2) -> list[dict]:
+    """Fendi trades closed in the last ``days`` days, for the calendar. Both
+    entries of one signal count as one trade (setup_key = his message id)."""
     from bot.dashboard.bridge import build_closed_trades
     from bot.fendi.trader import FENDI_MAGIC
     now = datetime.now(timezone.utc)
-    deals = mt5.get_deals(now - timedelta(days=2) + offset, now + timedelta(days=1))
+    deals = mt5.get_deals(now - timedelta(days=days) + offset, now + timedelta(days=1))
     known: dict[int, str] = {}
     for d in deals:
         c = d.get("comment") or ""
@@ -213,6 +218,7 @@ def run() -> None:
     started = datetime.now(timezone.utc)
     last_status = 0.0
     last_sync = 0.0
+    resynced = False
     last_card = 0.0
     offset: timedelta | None = None
     events: queue.Queue = queue.Queue()
@@ -258,8 +264,16 @@ def run() -> None:
                 offset = _broker_offset(mt5) or offset
                 if offset is not None:
                     login = getattr(mt5, "_login", None)
-                    dash.sync_trades(_closed_rows(mt5, offset),
+                    # The first sync after a start re-sends every trade since the
+                    # calendar began (upserts by position), so a day that was put
+                    # on the wrong date gets corrected (29 Dec 2026).
+                    days = 2 if resynced else (
+                        datetime.now(timezone.utc) - datetime.fromisoformat(CALENDAR_FROM)).total_seconds() / 86400 + 1
+                    if not resynced:
+                        dash.synced_positions.clear()
+                    dash.sync_trades(_closed_rows(mt5, offset, days),
                                      account=login if isinstance(login, int) else None)
+                    resynced = True
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"fendi: calendar sync failed ({exc}); trading not affected")
         if now - last_card >= 300:
