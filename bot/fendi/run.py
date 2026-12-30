@@ -211,9 +211,9 @@ def run() -> None:
     trader = FendiTrader(mt5, FOLDER / "state.json", risk=risk)
     trader.load()
     logger.info(f"Fendi mode on {os.environ.get('MT5_LOGIN', '?')}: his signals (risky ones at half risk), "
-                f"0.01 at his zone top + the rest of £{risk:g} 20% in (waits for it: no one-visit rule), "
+                f"5 layers (1-2-4-8-16, £{risk:g} at his SL) from his edge to the far edge of his zone, "
                 f"hard SL on his number (\"M5 close\": M5 open+close rule, backup SL 10 pts past), "
-                f"TP his TP1 (TP open: 4 pts), SL to BE at his first message if in profit")
+                f"TP his TP1 (TP open: 4 pts); his first message closes all but the deepest layer, that one to break even")
     dash = _dashboard()
     started = datetime.now(timezone.utc)
     last_status = 0.0

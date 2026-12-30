@@ -42,6 +42,16 @@ Backtest (his non-risky signals, FTMO candles, £100 a signal, 6 months):
   break even and the deeper ones close in profit. If price is not past that
   entry yet, each layer in profit gets its own break even instead; layers
   in a loss keep his SL
+* 30 Dec 2026 (Tommy): the 5 layers now spread from his edge right to the far
+  edge of his zone (still 1-2-4-8-16, £risk in all at his SL; the deepest stays
+  at least MIN_SL_GAP pts off his SL). At his first message (not "risk hit"),
+  straight away and whatever price is doing: orders still waiting are
+  cancelled, every filled layer closes (profit or not) EXCEPT the deepest one,
+  which stays with its SL moved to its own entry (break even). If the deepest
+  is in a loss right then, it keeps his SL until price is back past its entry,
+  then goes to break even. Test on his 13 signals 22-30 Dec (his account's M1
+  candles, same £ risk): +£145 vs -£47 the old way. Old way: LADDER_FULL_ZONE /
+  KEEP_DEEPEST = False
 """
 from __future__ import annotations
 
@@ -70,6 +80,10 @@ LADDER_N = 5                  # layers, evenly spaced; sizes 1-2-4-8-16 x a unit
 BARE_MAX_PTS = 20.0           # 24 Dec 2026 (Tommy): a bare price is only a signal this close to price
 LADDER_CLOSE_N = 2            # 24 Dec 2026 (Tommy): at his first reply close the 2 filled layers nearest the edge (always leave 1)
 SHARED_BE = True              # 24 Dec 2026 (Tommy): the layers left share one SL at the nearest one's entry
+LADDER_FULL_ZONE = True       # 30 Dec 2026 (Tommy): layers from his edge to the far edge (False: to 20% in)
+MIN_SL_GAP = 2.0              # 30 Dec 2026: the deepest layer stays at least this far off his SL
+KEEP_DEEPEST = True           # 30 Dec 2026 (Tommy): his first message closes all but the deepest, that one to BE
+BE_ROOM = 0.5                 # 30 Dec 2026: price must be this far past an entry before its SL goes there
 ONE_VISIT = False             # 23 Dec 2026: off (an M1 close back out no longer cancels)
 _RUNNING = re.compile(r"\bRUNNING\b", re.I)
 PENDING_FOR = timedelta(hours=4)
@@ -136,6 +150,8 @@ class Live:
                               # its reply kind, acted on once price is back out of the zone
     be_wait: bool = False     # 28 Dec 2026: edge layers closed; break even waits for price
                               # halfway from his edge to his TP
+    deep_be: bool = False     # 30 Dec 2026: the deepest layer left waits for price to be back
+                              # past its entry, then its SL goes to that entry
 
     @property
     def hard(self) -> bool:
@@ -389,7 +405,7 @@ class FendiTrader:
         if not per_lot or not top_loss:
             return []
         if LADDER:
-            bits = [self._place_ladder(lv, self._ladder(lv, self._risk(lv.risky), lv.near, lv.entry), here)]
+            bits = [self._place_ladder(lv, self._ladder(lv, self._risk(lv.risky), lv.near, self._ladder_end(lv)), here)]
             lv.touched = (here - lv.near) * d <= 0
             return bits
         lots = max(0.01, math.floor((self._risk(lv.risky) - TOP_LOTS * top_loss) / per_lot * 100) / 100)
@@ -398,6 +414,20 @@ class FendiTrader:
             bits.append(self._place_leg(lv, name, price, size, here))
         lv.touched = (here - lv.near) * d <= 0
         return bits
+
+    def _ladder_end(self, lv: Live) -> float:
+        """Where the deepest layer goes: the far edge of his zone (30 Dec 2026),
+        kept MIN_SL_GAP pts off his SL so it isn't sized off a tiny stop; with
+        LADDER_FULL_ZONE off (or a one-price line) it's 20% in as before."""
+        if lv.line or not LADDER_FULL_ZONE or lv.top <= lv.bottom:
+            return lv.entry
+        d = lv.d
+        end = lv.bottom if d == 1 else lv.top
+        if (end - lv.sl) * d < MIN_SL_GAP:
+            end = lv.sl + d * MIN_SL_GAP
+        if (lv.near - end) * d < 0:          # SL too close to the edge for any depth
+            end = lv.near
+        return round(end, 2)
 
     def _place_leg(self, lv: Live, name: str, price: float, size: float, here: float) -> str:
         comment = f"fendi:{lv.msg_id}:{name}"
@@ -411,7 +441,8 @@ class FendiTrader:
         return txt
 
     def _ladder(self, lv: Live, risk: float, start: float, end: float) -> list[tuple[float, float]]:
-        """LADDER_N layers evenly from ``start`` (his edge) to ``end`` (20% in),
+        """LADDER_N layers evenly from ``start`` (his edge) to ``end`` (the far edge,
+        or 20% in with LADDER_FULL_ZONE off),
         sizes doubling with depth, £risk in all at his SL: [(price, lots)]."""
         n = LADDER_N
         prices = ([round(start, 2)] * n if abs(end - start) < 0.005
@@ -487,7 +518,7 @@ class FendiTrader:
             for g in waiting:
                 self.broker.cancel_pending_order(g.ticket)
                 g.done = True
-            start, end = (lv.near, lv.near) if lv.line else (lv.near, lv.entry)
+            start, end = (lv.near, lv.near) if lv.line else (lv.near, self._ladder_end(lv))
             layers = self._ladder(lv, self._risk(lv.risky), start, end)
             taken = len(filled)                   # layers fill edge-first: skip that many
             self._place_ladder(lv, layers[taken:], here)
@@ -566,7 +597,7 @@ class FendiTrader:
                   m5_close=sig.m5_close, risky=sig.risky)
         backup = lv.backup = lv.broker_sl()
         if LADDER:
-            txt = self._place_ladder(lv, self._ladder(lv, risk, near, e20), here)
+            txt = self._place_ladder(lv, self._ladder(lv, risk, near, self._ladder_end(lv)), here)
             lv.touched = (here - near) * d <= 0
             self.live[msg_id] = lv
             logger.info(f"fendi: {tag} TP {sig.tp:g}: {txt}; {lv.stop_text()}")
@@ -609,6 +640,9 @@ class FendiTrader:
         for g in self._legs(lv):
             if self._pending(g) is not None:
                 self._cancel(g, "his first message came before it filled")
+        if kind != "bad" and LADDER and KEEP_DEEPEST:
+            self._keep_deepest(lv)
+            return
         if kind != "bad" and not self._out_of_zone(lv):
             # 28 Dec 2026 (Tommy, signal 10292): he counts pips from the far
             # side of his zone, so his message can come with price still in
@@ -620,6 +654,43 @@ class FendiTrader:
                         f"closing / break even wait until price is back out past {lv.near:g}")
             return
         self._apply_reply(lv, kind, text)
+
+    def _keep_deepest(self, lv: Live) -> None:
+        """30 Dec 2026 (Tommy): his first message (not "risk hit"): every filled
+        layer closes, profit or not, except the deepest, which stays on its own
+        with its SL at its entry (break even). In a loss right now, it keeps his
+        SL until price is back past its entry (deep_be, checked every tick)."""
+        px = self.broker.get_current_price(SYMBOL)
+        now = px["bid"] if lv.d == 1 else px["ask"]       # price we'd close at
+        held = [g for g in self._legs(lv) if not g.done and self._position(g) is not None]
+        if not held:
+            logger.info(f"fendi: {lv.msg_id} his message came with nothing filled; waiting orders cancelled")
+            return
+        held.sort(key=lambda g: (abs(g.entry - lv.near), lv.legs.index(g)))  # deepest last
+        deep = held[-1]
+        for g in held[:-1]:
+            pos = self._position(g)
+            if pos is None:
+                continue
+            self.broker.close_position(pos["ticket"])
+            g.done = True
+            logger.info(f"fendi: {lv.msg_id} {g.name} closed at his message, {g.entry:.2f} -> {now:.2f} "
+                        f"({(now - g.entry) * lv.d:+.2f} pts)")
+        self._deep_to_be(lv, deep, now)
+
+    def _deep_to_be(self, lv: Live, g: Leg, now: float) -> None:
+        pos = self._position(g)
+        if pos is None:
+            lv.deep_be = False
+            return
+        if (now - g.entry) * lv.d >= BE_ROOM:
+            self.broker.modify_order(pos["ticket"], sl=g.entry)
+            g.be, lv.deep_be = True, False
+            logger.info(f"fendi: {lv.msg_id} {g.name} (the deepest) kept, SL to break even {g.entry:.2f}")
+        else:
+            lv.deep_be = True
+            logger.info(f"fendi: {lv.msg_id} {g.name} (the deepest) kept; price {now:.2f} not past its entry "
+                        f"{g.entry:.2f} yet, so his SL stays until it is, then break even")
 
     def _out_of_zone(self, lv: Live) -> bool:
         """Price (the side we'd close at) is past his zone edge, out of the zone."""
@@ -731,6 +802,15 @@ class FendiTrader:
                 self._apply_reply(lv, kind, "")
                 changed = True
                 filled = [(g, p) for g in self._legs(lv) if (p := self._position(g)) is not None]
+            if lv.deep_be and filled:
+                held = [g for g, _ in filled if not g.done]
+                if held:
+                    px = self.broker.get_current_price(SYMBOL)
+                    now_px = px["bid"] if lv.d == 1 else px["ask"]
+                    deep = max(held, key=lambda g: (abs(g.entry - lv.near), lv.legs.index(g)))
+                    if (now_px - deep.entry) * lv.d >= BE_ROOM:
+                        self._deep_to_be(lv, deep, now_px)
+                        changed = True
             if lv.be_wait and filled and self._halfway(lv):
                 logger.info(f"fendi: {lv.msg_id} price is halfway to his TP: break even now")
                 self._break_even(lv)
