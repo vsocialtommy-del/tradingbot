@@ -3,8 +3,21 @@ one before (1-2-4-8-16), £100 in all. 24 Dec 2026: at his first reply the 2
 filled layers nearest the edge close if in profit, and the rest share one SL at
 the entry of the nearest one left. 28 Dec 2026: only once price is back out of
 his zone; a message with price still in it waits for that. The break even waits
-for price halfway from his edge to his TP."""
+for price halfway from his edge to his TP.
+
+30 Dec 2026: the live rule is now the full-zone ladder + keep-the-deepest
+(tests/test_fendi_keep_deepest.py). These tests keep the old rule working
+(LADDER_FULL_ZONE / KEEP_DEEPEST off) as the fallback."""
+import pytest
+
+import bot.fendi.trader as T
 from tests.test_fendi import NOW, orders, trader
+
+
+@pytest.fixture(autouse=True)
+def _old_rule(monkeypatch):
+    monkeypatch.setattr(T, "LADDER_FULL_ZONE", False)
+    monkeypatch.setattr(T, "KEEP_DEEPEST", False)
 
 ZONE = "Gold Sell 3700 - 3710 SL 3712 TP1 3690"      # edge 3700, 20% in = 3702
 
