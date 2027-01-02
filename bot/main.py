@@ -471,6 +471,15 @@ class BotLoopConfig:
     12-month replay, Claude FTMO, M5, £100: 109 trades +£3,165, worst
     drawdown -£481, 3 losing months vs 84 trades +£2,704, -£372, 3. The 26
     second-touch trades: 31% win, +£385. Claude FTMO: 2."""
+    m5_busy_tp_r: float | None = None
+    """1 Jan 2027 (Tommy): an M5 trade taken in a busy market gets its TP1
+    at this R instead of ``m5_tp_r``. Busy = the last 2 hours' range (24
+    closed M5 candles, high to low) is in the top quarter of every 2-hour
+    range over the past 20 days. Same SL, same lots, M15 untouched.
+    12-month replay, Claude FTMO, £100: +£7,048 vs +£6,390, worst drawdown
+    -£685 both, worst day -£223 both, 3 losing months vs 4 (37 M5 trades
+    got the 3R TP). On M5 and M15 both it lost (+£6,262: M15 snaps back
+    before 3R). None = off."""
     m5_tp_r: float | None = None
     """M5 W / M zones' TP1 at this many times the SL distance from the entry
     (17 Dec 2026, Tommy), instead of the BOS level. The minimum reward
@@ -748,6 +757,7 @@ class Bot:
             + (f", M1 zones' TP at least {self.config.min_reward_frac_m1:g} x the SL distance"
                if self.config.min_reward_frac_m1 else "")
             + (f", M5 zones' TP at {self.config.m5_tp_r:g}R" if self.config.m5_tp_r else "")
+            + (f" ({self.config.m5_busy_tp_r:g}R in a busy market)" if self.config.m5_busy_tp_r else "")
             + (f", M1 zones' SL {self.config.m1_sl_zone_pct:.0%} of the zone past it"
                if self.config.m1_sl_zone_pct is not None else "")
             + (", TP moved closer by the live spread" if self.config.tp_live_spread else "")
@@ -1667,6 +1677,20 @@ class Bot:
                 setattr(self, f"_plan_{name}_df", dft)
         return [(z, zid) for z, zid in getattr(self, f"_plan_{name}_pending")
                 if zid not in self._traded_zone_ids]
+
+    def _m5_busy(self, bars: int = 24, days: int = 20, q: float = 0.75) -> tuple[float, float] | None:
+        """(range now, busy threshold) when the last ``bars`` closed M5
+        candles' high-to-low range is above the ``q`` quantile of every such
+        range over the past ``days`` days, else None (1 Jan 2027)."""
+        df = getattr(self, "_plan_m5_df", None)
+        if df is None or len(df) < bars + 5 * 288 + 1:
+            return None
+        d = df.iloc[:-1].tail(days * 288 + bars)          # closed candles only
+        rng = (d["high"].rolling(bars).max() - d["low"].rolling(bars).min()).dropna()
+        if len(rng) < 5 * 288:
+            return None
+        now, thr = float(rng.iloc[-1]), float(rng.quantile(q))
+        return (now, thr) if now > thr else None
 
     def _plan_df(self, tf: str | None) -> pd.DataFrame | None:
         """The candles a Claude's plan M5 / M15 zone was found on."""
@@ -3022,9 +3046,16 @@ class Bot:
             # 20 Dec 2026), so a wider stop doesn't push the TP further out.
             risk_pts = abs(float(entry_price) - float(sl_price if check_sl is None else check_sl))
             d = 1 if zone.direction == "BUY" else -1
-            new_tp = round(float(entry_price) + d * self.config.m5_tp_r * risk_pts, 2)
+            tp_r, why = self.config.m5_tp_r, ""
+            if self.config.m5_busy_tp_r and (timeframe or self.config.ohlc_timeframe) == "M5":
+                busy = self._m5_busy()
+                if busy is not None:
+                    tp_r = self.config.m5_busy_tp_r
+                    why = (f" (busy market: last 2 h range {busy[0]:.2f} > "
+                           f"{busy[1]:.2f}, the top quarter of the past 20 days)")
+            new_tp = round(float(entry_price) + d * tp_r * risk_pts, 2)
             logger.info(
-                f"M5 TP at {self.config.m5_tp_r:g}R: {float(tp1_price):.2f} -> {new_tp:.2f}"
+                f"M5 TP at {tp_r:g}R{why}: {float(tp1_price):.2f} -> {new_tp:.2f}"
             )
             tp1_price = new_tp
         # 2b2. Live-spread TP (11 Dec 2026, Tommy): bring TP1 closer by the
