@@ -337,6 +337,11 @@ def build_profile(name: str, risk: str | None = None, max_losses=None, *, plan: 
                           # entry instead of the BOS. 12-month replay, M5 only,
                           # £100, FTMO prices: +£2,594 vs +£768.
                           m5_tp_r=2.0,
+                          # 1 Jan 2027 (Tommy): 3R on M5 when the last 2 hours
+                          # are in the busiest quarter of the past 20 days.
+                          # 12-month replay, £100: +£7,048 vs +£6,390, same
+                          # drawdown / worst day, 3 losing months vs 4.
+                          m5_busy_tp_r=3.0,
                           # 26 Dec 2026 (Tommy): second touch. A zone whose first
                           # trade hit its TP gets one more trade on its next
                           # return, same 2R TP. 12-month replay, M5, £100, FTMO
